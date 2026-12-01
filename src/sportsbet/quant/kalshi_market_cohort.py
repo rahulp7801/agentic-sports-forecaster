@@ -59,7 +59,8 @@ def freeze(archive: dict, frozen_at: str) -> dict:
         evidence, sort_keys=True, allow_nan=False).encode()).hexdigest()
     if (source_hash != summary.get("evidence_sha256")
             or evidence.get("schema_version") != 2
-            or evidence.get("sport") != summary.get("sport") != "nfl"
+            or evidence.get("sport") != "nfl"
+            or summary.get("sport") != "nfl"
             or evidence.get("captured_at") != summary.get("captured_at")):
         raise ValueError("Market archive integrity or scope failed")
     capture = clock(evidence["captured_at"])
