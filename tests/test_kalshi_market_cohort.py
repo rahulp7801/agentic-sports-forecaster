@@ -72,6 +72,9 @@ def test_freeze_selects_one_balanced_line_with_exact_source_commitment():
     result = freeze(archive, FROZEN)
     assert result["selected_contracts"] == 1
     assert result["selections"][0]["ticker"] == "KXNFLREC-ONE-4"
+    assert result["selection_sha256"] == (
+        "de1a3ac7c53ad34bd13e613dc8c79254004a7839ab859a6f3e3fbcdaf9058c2e"
+    )
     assert result["excluded_quote_lines"] == {"one_sided_or_unquoted": 1}
     assert result["selections"][0]["settlement_equivalent"] is False
     assert result["edge_established"] is False
@@ -90,6 +93,33 @@ def test_integrity_scope_and_incomplete_discovery_fail_closed():
     archive["evidence"]["sources"]["kalshi"]["prop_inventory"]["coverage"]["discovery_complete"] = False
     resign(archive)
     with pytest.raises(ValueError, match="incomplete"):
+        freeze(archive, FROZEN)
+
+
+@pytest.mark.parametrize(
+    ("evidence_sport", "summary_sport"),
+    [
+        pytest.param("nba", "nba", id="matching-nba"),
+        pytest.param("cfb", "cfb", id="matching-cfb"),
+        pytest.param("nba", "nfl", id="foreign-evidence"),
+        pytest.param("nfl", "nba", id="foreign-summary"),
+        pytest.param(None, "nfl", id="missing-evidence"),
+        pytest.param("nfl", None, id="missing-summary"),
+        pytest.param(None, None, id="both-missing"),
+    ],
+)
+def test_archive_requires_nfl_sport_in_evidence_and_summary(evidence_sport, summary_sport):
+    archive = fixture()
+    if evidence_sport is None:
+        archive["evidence"].pop("sport")
+    else:
+        archive["evidence"]["sport"] = evidence_sport
+    if summary_sport is None:
+        archive["summary"].pop("sport")
+    else:
+        archive["summary"]["sport"] = summary_sport
+    resign(archive)
+    with pytest.raises(ValueError, match="integrity or scope"):
         freeze(archive, FROZEN)
 
 
