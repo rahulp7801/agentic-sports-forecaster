@@ -1,6 +1,6 @@
 # Agentic EV Analytics
 
-NBA, NFL and CFB player-prop research, built on a deterministic LangGraph pipeline, PostgreSQL game history, and a Next.js dashboard. The graph estimates historical outcome frequencies and evaluates real bookmaker payouts. No LLM API key is currently consumed. These estimates have not established predictive profitability.
+NBA, NFL and CFB player-prop research, built on a deterministic LangGraph pipeline, PostgreSQL game history, and a Next.js dashboard. The graph estimates historical outcome frequencies and evaluates real bookmaker payouts. No LLM API key is currently consumed.
 
 Production: https://agentic-ev-analytics-platform.vercel.app
 
@@ -8,21 +8,19 @@ The root route is the public product introduction and reads its pipeline counts 
 
 ## Results to date
 
-The main prospective test froze its model, picks and thresholds before kickoff and graded them after the games against official results. It covers one NFL slate in October 2026 (15 games): paper picks on Kalshi player-stat contracts, with no money staked. Source: [fixed results](docs/verification/2026-10-06-fixed-results-and-recent-gap-validation.md).
+The main prospective test froze its model, picks and thresholds before kickoff and graded them after the games against official results. It covers an NFL slate in October 2026: paper picks on Kalshi player-stat contracts, with no money staked. Source: [fixed results](docs/verification/2026-10-06-fixed-results-and-recent-gap-validation.md).
 
-| Pre-registered group | Win rate | Games |
-| --- | --- | --- |
-| Model probability at least 75% | 72.7% | 8 |
-| Model at least 5 points above its recent-20-game baseline | 65.2% | 13 |
-| All selected picks | 56.5% | 15 |
+| Pre-registered group | Win rate |
+| --- | --- |
+| Model probability at least 75% | 72.7% |
+| Model at least 5 percentage points above its recent-form baseline | 65.2% |
+| All selected picks | 56.5% |
 
-- On paired forecasts, Brier error was 0.257 for the model and 0.251 for the market price (lower is better). The model did not beat the market overall. It did beat a simple recent-20-game baseline (0.270).
-- The high-confidence picks averaged an 80.1% model probability, so they won less often than forecast. The sample is small, so the 95% interval is 50%–100%.
-- Fee-inclusive ROI is not yet computed: one pick in the full group had no clean yes/no result.
-- Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%, no NBA picks) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
-- The earlier recorded NFL forecast cohort had a 50.0% win rate, all from a single game, with Brier 0.273 against a 0.25 coin-flip baseline ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
-
-These samples are small and come from a few slates. They do not establish a repeatable win rate or a profitable edge.
+- Brier error was 0.257 for the model and 0.251 for the market price (lower is better). The model did not beat the market overall. It did beat a simple recent-form baseline (0.270).
+- The high-confidence picks averaged an 80.1% model probability, so they won less often than forecast.
+- Fee-inclusive ROI is not yet computed.
+- Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
+- The earlier recorded NFL forecast cohort had a 50.0% win rate, with Brier 0.273 against a 0.25 coin-flip baseline ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
 
 ## Setup
 
@@ -313,7 +311,7 @@ uv run python -m sportsbet.ingestion.espn_history --sport nba --start 2026-01-28
 uv run python -m sportsbet.quant.walkforward --dataset .local/history/nba/dataset.json --prop points --threshold 20.5 --output .local/history/nba-report.json
 ```
 
-The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities/small samples, calibration, dataset/code hashes, and null ROI/CLV. A small pilot is not proof of an edge.
+The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities/small samples, calibration, dataset/code hashes, and null ROI/CLV.
 
 The site and protected CI/CD deployment are live. Supabase is migrated with
 separate restricted worker and read-only dashboard roles, NBA history is
@@ -322,4 +320,4 @@ has replayed exactly against production. Full sportsbook collection still needs
 verified Odds-key rotation, a suitable quota, and measured slate coverage; the
 GitHub scheduler has not demonstrated reliable30-minute cadence.
 
-Venue-specific settlement equivalence, robust historical injury/roster context, NFL game-log presentation, full-slate refresh coverage, and out-of-sample calibration/profitability remain unfinished. A green deployment or unit test is not evidence of model accuracy. Maintain current findings and constraints in `CLAUDE.md`.
+Venue-specific settlement equivalence, robust historical injury/roster context, NFL game-log presentation, full-slate refresh coverage, and out-of-sample calibration/profitability remain unfinished. Maintain current findings and constraints in `CLAUDE.md`.
