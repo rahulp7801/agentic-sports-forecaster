@@ -1,6 +1,6 @@
 # Agentic EV Analytics
 
-NBA, NFL and CFB player-prop research, built on a deterministic LangGraph pipeline, PostgreSQL game history, and a Next.js dashboard. The graph estimates historical outcome frequencies and evaluates real bookmaker payouts. No LLM API key is currently consumed. These estimates have not established predictive profitability.
+NBA, NFL and CFB player-prop research, built on a deterministic LangGraph pipeline, PostgreSQL game history, and a Next.js dashboard. The graph estimates historical outcome frequencies and evaluates real bookmaker payouts. No LLM API key is currently consumed.
 
 Production: https://agentic-ev-analytics-platform.vercel.app
 
@@ -311,7 +311,7 @@ uv run python -m sportsbet.ingestion.espn_history --sport nba --start 2026-01-28
 uv run python -m sportsbet.quant.walkforward --dataset .local/history/nba/dataset.json --prop points --threshold 20.5 --output .local/history/nba-report.json
 ```
 
-The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities/small samples, calibration, dataset/code hashes, and null ROI/CLV. A small pilot is not proof of an edge.
+The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities/small samples, calibration, dataset/code hashes, and null ROI/CLV.
 
 The site and protected CI/CD deployment are live. Supabase is migrated with
 separate restricted worker and read-only dashboard roles, NBA history is
@@ -320,4 +320,4 @@ has replayed exactly against production. Full sportsbook collection still needs
 verified Odds-key rotation, a suitable quota, and measured slate coverage; the
 GitHub scheduler has not demonstrated reliable30-minute cadence.
 
-Venue-specific settlement equivalence, robust historical injury/roster context, NFL game-log presentation, full-slate refresh coverage, and out-of-sample calibration/profitability remain unfinished. A green deployment or unit test is not evidence of model accuracy. Maintain current findings and constraints in `CLAUDE.md`.
+Venue-specific settlement equivalence, robust historical injury/roster context, NFL game-log presentation, full-slate refresh coverage, and out-of-sample calibration/profitability remain unfinished. Maintain current findings and constraints in `CLAUDE.md`.
