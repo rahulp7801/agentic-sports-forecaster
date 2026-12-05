@@ -22,8 +22,6 @@ The main prospective test froze its model, picks and thresholds before kickoff a
 - Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
 - The earlier recorded NFL forecast cohort had a 50.0% win rate, with Brier 0.273 against a 0.25 coin-flip baseline ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
 
-These results do not establish a repeatable win rate or a profitable edge.
-
 ## Setup
 
 Use Python 3.12, uv 0.11.32, Node 24, and PostgreSQL 16. Copy `.env.example` to `.env`, then supply the exact database URLs from your provider and an Odds API key. URL-encode password characters and preserve the provider's SSL settings; the application does not rewrite your endpoint.
