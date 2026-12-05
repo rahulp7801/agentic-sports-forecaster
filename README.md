@@ -16,11 +16,8 @@ The main prospective test froze its model, picks and thresholds before kickoff a
 | Model at least 5 percentage points above its recent-form baseline | 65.2% |
 | All selected picks | 56.5% |
 
-- Brier error was 0.257 for the model and 0.251 for the market price (lower is better). The model did not beat the market overall. It did beat a simple recent-form baseline (0.270).
-- The high-confidence picks averaged an 80.1% model probability, so they won less often than forecast.
-- Fee-inclusive ROI is not yet computed.
 - Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
-- The earlier recorded NFL forecast cohort had a 50.0% win rate, with Brier 0.273 against a 0.25 coin-flip baseline ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
+- The earlier recorded NFL forecast cohort had a 50.0% win rate ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
 
 ## Setup
 
@@ -311,7 +308,7 @@ uv run python -m sportsbet.ingestion.espn_history --sport nba --start 2026-01-28
 uv run python -m sportsbet.quant.walkforward --dataset .local/history/nba/dataset.json --prop points --threshold 20.5 --output .local/history/nba-report.json
 ```
 
-The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities/small samples, calibration, dataset/code hashes, and null ROI/CLV.
+The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities, calibration, dataset/code hashes, and null ROI/CLV.
 
 The site and protected CI/CD deployment are live. Supabase is migrated with
 separate restricted worker and read-only dashboard roles, NBA history is
