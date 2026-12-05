@@ -525,7 +525,11 @@ def make_arbitrage_agent(
     4. Guard: if odds_snapshot is None → return ev_signal=None (no odds to compare)
     5. Compute ev_pct = compute_ev_percentage(true_probability, implied_probability)
     6. If ev_pct == 0 (no positive edge) → return ev_signal=None
-    7. Compute kelly_frac = fractional_kelly(p, b=Decimal("1.0"), fraction=cfg.max_kelly_fraction)
+    7. Compute kelly_frac = fractional_kelly(p=true_probability, b=net_payout,
+       fraction=cfg.max_kelly_fraction), where net_payout is the quote's net profit per
+       unit stake from quote_terms(american_odds, implied_prob). fractional_kelly scales
+       full Kelly f* = (b*p - (1-p)) / b by max_kelly_fraction (default 0.25) and clamps
+       the result to [0, 0.25] of bankroll. A non-positive result returns ev_signal=None.
     8. Build trade_plan = build_trade_plan(ev_pct, kelly_frac, injury_flags, market_type)
     9. Construct EVSignal — Pydantic validates all constraints at construction time
 
