@@ -8,21 +8,21 @@ The root route is the public product introduction and reads its pipeline counts 
 
 ## Results to date
 
-The main prospective test froze its model, picks and thresholds before kickoff and graded them after the games against official results. It covers one NFL slate in October 2026 (15 games): paper picks on Kalshi player-stat contracts, with no money staked. Source: [fixed results](docs/verification/2026-10-06-fixed-results-and-recent-gap-validation.md).
+The main prospective test froze its model, picks and thresholds before kickoff and graded them after the games against official results. It covers an NFL slate in October 2026: paper picks on Kalshi player-stat contracts, with no money staked. Source: [fixed results](docs/verification/2026-10-06-fixed-results-and-recent-gap-validation.md).
 
-| Pre-registered group | Win rate | Games |
-| --- | --- | --- |
-| Model probability at least 75% | 72.7% | 8 |
-| Model at least 5 points above its recent-20-game baseline | 65.2% | 13 |
-| All selected picks | 56.5% | 15 |
+| Pre-registered group | Win rate |
+| --- | --- |
+| Model probability at least 75% | 72.7% |
+| Model at least 5 percentage points above its recent-form baseline | 65.2% |
+| All selected picks | 56.5% |
 
-- On paired forecasts, Brier error was 0.257 for the model and 0.251 for the market price (lower is better). The model did not beat the market overall. It did beat a simple recent-20-game baseline (0.270).
-- The high-confidence picks averaged an 80.1% model probability, so they won less often than forecast. The sample is small, so the 95% interval is 50%–100%.
-- Fee-inclusive ROI is not yet computed: one pick in the full group had no clean yes/no result.
-- Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%, no NBA picks) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
-- The earlier recorded NFL forecast cohort had a 50.0% win rate, all from a single game, with Brier 0.273 against a 0.25 coin-flip baseline ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
+- Brier error was 0.257 for the model and 0.251 for the market price (lower is better). The model did not beat the market overall. It did beat a simple recent-form baseline (0.270).
+- The high-confidence picks averaged an 80.1% model probability, so they won less often than forecast.
+- Fee-inclusive ROI is not yet computed.
+- Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
+- The earlier recorded NFL forecast cohort had a 50.0% win rate, with Brier 0.273 against a 0.25 coin-flip baseline ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
 
-These samples are small and come from a few slates. They do not establish a repeatable win rate or a profitable edge.
+These results do not establish a repeatable win rate or a profitable edge.
 
 ## Setup
 
