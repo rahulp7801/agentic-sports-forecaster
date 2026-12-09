@@ -1,10 +1,34 @@
 # Agentic EV Analytics
 
-NBA, NFL and CFB player-prop research, built on a deterministic LangGraph pipeline, PostgreSQL game history, and a Next.js dashboard. The graph estimates historical outcome frequencies and evaluates real bookmaker payouts. No LLM API key is currently consumed.
+Player-prop research for the NFL, NBA and college football. It estimates how often a player clears a stat line, compares that estimate with real sportsbook and Kalshi prices, and only flags a pick when the edge holds up under its uncertainty, freshness and risk checks. It never places orders.
 
-Production: https://agentic-ev-analytics-platform.vercel.app
+- **Live site:** https://agentic-ev-analytics-platform.vercel.app (public landing page; the `/terminal` research workspace requires the owner's GitHub sign-in)
+- **Models:** deterministic Python nodes in a LangGraph pipeline. No LLM API key is used.
 
-The root route is the public product introduction and reads its pipeline counts from the same sanitized scan-status API as the application. The research workspace lives at `/terminal`; it retains the existing evidence and execution-safety contracts. The interface uses one React animation runtime (`motion`) with user reduced-motion support and self-hosted fonts, so rendering does not depend on a third-party font request.
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        H[Game history<br/>nflverse, NBA.com, ESPN, SportsDataverse]
+        Q[Prices<br/>The Odds API, Kalshi]
+        A[Injuries and rosters<br/>ESPN]
+    end
+    H --> DB[(PostgreSQL)]
+    Q --> G
+    A --> G
+    DB --> G[LangGraph pipeline]
+    G --> L[(Prediction ledger)]
+    L --> W[Dashboard snapshots]
+    W --> UI[Next.js dashboard on Vercel]
+```
+
+1. **Collect.** Scheduled GitHub Actions jobs refresh game history and capture prices, schedules and injury reports.
+2. **Estimate.** For each quoted line the graph looks at the player's last 40 games before kickoff and estimates the chance of going over or under, with a 95% interval.
+3. **Price.** The estimate is compared with the quote's break-even probability. A pick needs the lower end of the interval to clear break-even; stake size uses fractional Kelly on that lower bound.
+4. **Guard.** Quotes older than five minutes, started games, injured players or unmodeled teammate absences, thin samples, correlated picks and the daily exposure cap all block a recommendation.
+5. **Record.** Every evaluated line, accepted or not, is written to an append-only ledger and graded later against official final stats.
+6. **Publish.** Workers write sanitized snapshots; the website only reads them and cannot start scans or spend API credits.
 
 ## Results to date
 
@@ -19,19 +43,50 @@ The main prospective test froze its model, picks and thresholds before kickoff a
 - Sportsbook picks in the settled ledger had a 50% win rate as of October 4, 2026 (NFL 50%, CFB 50%) ([settlement log](docs/verification/2026-10-06-kalshi-stat-only-settlement.md)).
 - The earlier recorded NFL forecast cohort had a 50.0% win rate ([dashboard verification](docs/verification/2026-09-18-public-dashboard.md)).
 
-## Setup
+## Quick start
 
-Use Python 3.12, uv 0.11.32, Node 24, and PostgreSQL 16. Copy `.env.example` to `.env`, then supply the exact database URLs from your provider and an Odds API key. URL-encode password characters and preserve the provider's SSL settings; the application does not rewrite your endpoint.
+Requires Python 3.12, [uv](https://docs.astral.sh/uv/), Node 24 and PostgreSQL 16.
 
 ```sh
+cp .env.example .env              # add your database URLs and Odds API key
 uv sync --locked --extra dev
 uv run alembic upgrade head
-cd frontend
-npm ci
-npm run dev
+uv run python -m sportsbet.refresh --sport both --backfill   # first run only
+cd frontend && npm ci && npm run dev
 ```
 
-On Windows use `npm.cmd` if PowerShell blocks npm.ps1. Backend commands run from the repository root.
+Paste the exact database URLs from your provider (URL-encode the password and keep its SSL settings). On Windows use `npm.cmd` if PowerShell blocks `npm.ps1`. Backend commands run from the repository root.
+
+Common commands:
+
+| Task | Command |
+| --- | --- |
+| Run backend tests | `uv run pytest -q` |
+| Run frontend tests | `cd frontend && npm test` |
+| Refresh history | `uv run python -m sportsbet.refresh --sport both` |
+| Scan props (spends Odds API credits) | `uv run python -m sportsbet.scan --sport nfl` |
+| Inspect the prediction ledger | `uv run python -m sportsbet.ledger --list` |
+
+## Project layout
+
+| Path | What lives there |
+| --- | --- |
+| `src/sportsbet/graph/` | LangGraph state, router and agent nodes |
+| `src/sportsbet/quant/` | Probability estimators, backtests and walk-forward evaluation |
+| `src/sportsbet/ingestion/` | History, schedule, injury, Kalshi and PrizePicks collectors |
+| `src/sportsbet/arbitrage/` | Cross-venue comparison and portfolio optimizer |
+| `src/sportsbet/scan.py`, `daily.py`, `refresh.py` | Worker entry points used by GitHub Actions |
+| `src/sportsbet/ledger.py`, `settlement.py` | Prediction audit trail and grading |
+| `alembic/` | Database migrations |
+| `frontend/` | Next.js dashboard and public API routes |
+| `.github/workflows/` | CI, deployment and scheduled data jobs |
+| `docs/` | Model, market and verification write-ups |
+
+---
+
+# Reference
+
+The sections below are the detailed operating contract.
 
 ## Environment settings
 
@@ -164,7 +219,7 @@ uv run python -m sportsbet.ingestion.prizepicks --sport nba
 ```
 
 Replay checks the evidence digest and recomputes comparisons without network
-requests or publishing. A comparison mismatch exits with code2; preserve the
+requests or publishing. A comparison mismatch exits with code 2; preserve the
 original archive and investigate the computation version before using that
 report as validation evidence.
 
@@ -186,7 +241,7 @@ completion time. Team matching uses captured
 Kalshi structured targets, an ESPN team directory, and exact home/away/start
 agreement. Matching names does not establish settlement equivalence. Gross gaps
 exclude fees and tie/void scenarios; all comparisons remain unverified and no
-orders are supported. PrizePicks HTTP403 remains an access limitation, never a
+orders are supported. PrizePicks HTTP 403 remains an access limitation, never a
 reason to substitute synthetic odds. Successful PrizePicks archives commit the
 canonical raw JSON and each normalized projection with reproducible SHA-256
 hashes and one provider observation time; tier labels remain unpriced metadata.
@@ -199,7 +254,7 @@ model estimates from the validated selection/request/estimate funnel; impossible
 or falsely complete count relationships fail closed.
 Saved attempt times rotate limited credits across games and leagues; a successful
 empty slate differs from a failed or interrupted scan. The dashboard marks old
-scan reports stale and refreshes the signal ticker every30 seconds. This is
+scan reports stale and refreshes the signal ticker every 30 seconds. This is
 budgeted coverage, not a promise that every available market is scanned.
 
 GitHub's **Live paid market data → daily** operation runs a deterministic LangGraph workflow:
@@ -265,8 +320,8 @@ fields rendered by the dashboard. Evidence digests, fee accumulators, modeled
 fill ladders, internal calculation legs, and profit/execution fields remain in
 worker evidence and do not cross the public boundary.
 
-Paid requests share both a daily ceiling and `ODDS_ROLLING_CREDIT_LIMIT` (default450
-credits across31 UTC dates), enforced atomically in the persistent ledger. This
+Paid requests share both a daily ceiling and `ODDS_ROLLING_CREDIT_LIMIT` (default 450
+credits across 31 UTC dates), enforced atomically in the persistent ledger. This
 counts this application's reservations, including failed requests, not usage by
 other clients of the same API key or the provider's billing cycle. The deployed
 policy is 20 daily and 450 rolling credits from existing free API-key quota.
@@ -274,10 +329,10 @@ Coverage is limited by that allowance. Do not buy credits, enable billing or
 change these limits to make a scan run. Never clear usage records to reset a budget.
 
 GitHub's **Live paid market data → watch** operation publishes snapshots and retains public
-evidence artifacts for90 days. Download archives for longer retention. Replay
+evidence artifacts for 90 days. Download archives for longer retention. Replay
 checks the capture hash and recomputes the same comparisons without network
 access; it does not infer fills or returns. Scheduled watch polling is not yet
-enabled. The existing30-minute schedule is unsuitable for short-lived arbitrage.
+enabled. The existing 30-minute schedule is unsuitable for short-lived arbitrage.
 
 Hosted credentials must use restricted roles from `python -m sportsbet.db.access`:
 the dashboard receives only the reader's `DATABASE_URL`; the worker receives
@@ -290,13 +345,13 @@ the local direct IPv6 endpoint cannot serve these runners. Never commit generate
 credentials or private keys.
 
 The hosted game-log browser reads `dashboard_gamelogs`, a restricted view of public
-NBA/NFL statistics (migration0012). It cannot read the underlying stat tables or
+NBA/NFL statistics (migration 0012). It cannot read the underlying stat tables or
 prediction audit. Local Next.js development also requires a database URL with
 permission to read this view. Displayed over frequency excludes missing stats and
 ties and applies only to the shown rows; it is not a model performance metric.
 
 Hosted schedules come from worker-published ESPN snapshots, refreshed by daily
-and monitor operations. Missing, failed, wrong-date or older-than90-minute
+and monitor operations. Missing, failed, wrong-date or older-than-90-minute
 snapshots return unavailable status. The browser does not rely on Vercel reaching
 the upstream schedule service. Hosted NBA and NFL refreshes have completed, but
 each current run still fails closed if its league refresh is unavailable.
@@ -308,13 +363,13 @@ uv run python -m sportsbet.ingestion.espn_history --sport nba --start 2026-01-28
 uv run python -m sportsbet.quant.walkforward --dataset .local/history/nba/dataset.json --prop points --threshold 20.5 --output .local/history/nba-report.json
 ```
 
-The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities, calibration, dataset/code hashes, and null ROI/CLV.
+The collector caches ESPN final box scores with source URLs, retrieval times and hashes; requests cover at most 31 days at a time. `walkforward` requires the corresponding PostgreSQL history and runs the same LangGraph quant nodes used by scans. Its threshold is an explicit research benchmark, not an invented sportsbook line. It reports excluded identities, calibration, dataset/code hashes, and null ROI/CLV.
 
 The site and protected CI/CD deployment are live. Supabase is migrated with
 separate restricted worker and read-only dashboard roles, NBA history is
-preserved, and2023-2025NFL stats are backfilled. Public-only hosted monitoring
+preserved, and 2023-2025 NFL stats are backfilled. Public-only hosted monitoring
 has replayed exactly against production. Full sportsbook collection still needs
 verified Odds-key rotation, a suitable quota, and measured slate coverage; the
-GitHub scheduler has not demonstrated reliable30-minute cadence.
+GitHub scheduler has not demonstrated reliable 30-minute cadence.
 
 Venue-specific settlement equivalence, robust historical injury/roster context, NFL game-log presentation, full-slate refresh coverage, and out-of-sample calibration/profitability remain unfinished. Maintain current findings and constraints in `CLAUDE.md`.
