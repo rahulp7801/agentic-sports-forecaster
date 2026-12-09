@@ -1,6 +1,6 @@
 """Pandas SQL writer for repeatable stat refreshes and provider corrections."""
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy import MetaData, Table, and_, case
+from sqlalchemy import Column, MetaData, Table, and_, case, inspect
 
 def upsert_rows(keys: list[str], *, preserve_observation_on_unchanged: bool = False,
                 skip_unchanged_updates: bool = False):
@@ -16,9 +16,13 @@ def upsert_rows(keys: list[str], *, preserve_observation_on_unchanged: bool = Fa
         # Pandas infers VARCHAR for an all-null numeric column, even when
         # appending to an existing INTEGER column. Bind using the actual
         # database schema; one reflection serves all chunks in this writer.
+        # Reflect columns only: full Table reflection also rebuilds NOT VALID
+        # check constraints, whose dialect options SQLAlchemy cannot accept.
         if target is None:
-            target = Table(table.name, MetaData(), schema=table.table.schema,
-                autoload_with=conn)
+            schema = table.table.schema
+            target = Table(table.name, MetaData(), *(Column(c['name'], c['type'])
+                for c in inspect(conn).get_columns(table.name, schema=schema)),
+                schema=schema)
         stmt = insert(target).values(rows)
         updates={name:stmt.excluded[name] for name in columns if name not in keys}
         if preserve_observation_on_unchanged:
