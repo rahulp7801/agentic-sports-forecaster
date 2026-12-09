@@ -347,7 +347,9 @@ jobs:
           # Cache-busted, bounded retries keep that propagation window from creating a false failure.
           PRODUCTION_VERIFY_ATTEMPTS: '12'
           PRODUCTION_VERIFY_DELAY_MS: '5000'
-        run: node frontend/scripts/verify-production.mjs
+        # No redeploy happened, so accept either verified production state: owner sign-in,
+        # or the contained preview where every live route is denied (403, no-store).
+        run: node frontend/scripts/verify-production.mjs || node frontend/scripts/verify-contained-public.mjs
   deploy-public-contained:
     if: github.event_name == 'workflow_dispatch' && inputs.public_landing_only == true && inputs.force_frontend_deploy != true && github.ref == 'refs/heads/master' && github.repository_id == '1199906339' && github.actor_id == '76501505'
     needs: [release-inputs, secrets, backend, frontend, postgres, worker-image, production-schema, release-plan]

@@ -381,7 +381,8 @@ def test_release_planning_cannot_skip_live_checks_or_mutate_from_a_review_branch
     assert deploy.count(conditional) == 2
     verify = _step(deploy, "Verify unchanged deployed access controls and data readiness")
     assert "if: needs.release-plan.outputs.deploy != 'true'" in verify
-    assert "node frontend/scripts/verify-production.mjs" in verify
+    assert ("run: node frontend/scripts/verify-production.mjs"
+            " || node frontend/scripts/verify-contained-public.mjs") in verify
     preflight = _step(deploy, "Attest auth settings and enforce private containment before deployment")
     transition = _step(deploy, "Transition reviewed deployment from containment to owner authentication")
     for step in (preflight, transition):
