@@ -86,3 +86,13 @@ test('private receipt read preserves certificate verification and rejects duplic
  assert.equal(new URL(config.connectionString).searchParams.has('sslmode'),false);
  for(const value of [undefined,dsn.replace('verify-full','require'),dsn+'&sslmode=require'])assert.throws(()=>hosted_read_dsn(value));
 });
+
+test('CSS markers match Next.js 16.3 and 16.4 CSS-module class names', () => {
+  // Class names copied from deployed builds before and after the 16.4 upgrade.
+  for (const css of ['.LandingPage-module__ab12__hero h1{} .LandingPage-module__ab12__demo{}',
+    '.cFdIIW_hero h1{} .iZ20DG_demo{}']) {
+    for (const marker of requiredCssMarkers.filter(value => value.startsWith('_'))) {
+      assert.ok(css.includes(marker), marker);
+    }
+  }
+});

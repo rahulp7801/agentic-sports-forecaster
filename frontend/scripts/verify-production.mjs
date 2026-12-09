@@ -44,8 +44,10 @@ export const publicPipelinePaths = [
 export const requiredCssMarkers = [
   '--accent:#5e5ce6',
   '.terminal-layout{',
-  '__hero h1{',
-  '__demo{',
+  // CSS-module class names: Next.js <=16.3 emitted `Page-module__hash__hero`,
+  // 16.4+ emits `hash_hero`. A single-underscore suffix matches both.
+  '_hero h1{',
+  '_demo{',
 ];
 
 export const requiredHtmlMarkers=['id="waitlist"','id="backtest-demo"','Illustrative preview','Sample layout','Private preview','Join the waitlist','Owner sign-in'];
