@@ -137,7 +137,10 @@ jobs:
           if [ "$SPORT" != cfb ]; then
             uv run --locked python .github/scripts/verify-published-snapshots.py
           fi
-          PUBLIC_DATA_REPORT_PATH= node frontend/scripts/verify-production.mjs
+          # Accept either verified production state: owner sign-in deployed, or the
+          # contained preview where every live route is still denied (403, no-store)
+          # and the current public surface is served. An exposed route fails both.
+          PUBLIC_DATA_REPORT_PATH= node frontend/scripts/verify-production.mjs || node frontend/scripts/verify-contained-public.mjs
       - name: Stage public evidence without configured provider credentials
         if: always()
         id: evidence
