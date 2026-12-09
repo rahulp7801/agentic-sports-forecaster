@@ -214,6 +214,17 @@ def test_public_collection_verifies_the_deployed_contract_before_success() -> No
     assert 'PUBLIC_DATA_REPORT_PATH= node frontend/scripts/verify-production.mjs' in verification
 
 
+def test_public_readiness_accepts_only_verified_owner_or_contained_state() -> None:
+    public = PUBLIC_WORKFLOW.read_text(encoding="utf-8")
+    readiness = _step(public, "Verify private access and published snapshot receipt")
+    command = ('PUBLIC_DATA_REPORT_PATH= node frontend/scripts/verify-production.mjs'
+               ' || node frontend/scripts/verify-contained-public.mjs')
+    assert command in readiness
+    assert readiness.index('verify-published-snapshots.py') < readiness.index(command)
+    assert readiness.split('run: |', 1)[1].count('||') == 1
+    assert 'continue-on-error' not in readiness
+
+
 def test_public_run_selection_is_recorded_before_credentials_and_collection() -> None:
     public = PUBLIC_WORKFLOW.read_text(encoding="utf-8")
     receipt = _step(public, "Record original public run selection")
