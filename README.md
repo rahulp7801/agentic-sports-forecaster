@@ -2,7 +2,7 @@
 
 Player-prop research for the NFL, NBA and college football. It estimates how often a player clears a stat line, compares that estimate with real sportsbook and Kalshi prices, and only flags a pick when the edge holds up under its uncertainty, freshness and risk checks. It never places orders.
 
-- **Live site:** https://agentic-ev-analytics-platform.vercel.app (public landing page; the `/terminal` research workspace requires the owner's GitHub sign-in)
+- **Live site:** https://agentic-ev-analytics-platform.vercel.app (public landing, demo and waitlist). Live research is restricted to GitHub owner `rahulp7801`; the contained preview denies live routes and does not verify owner sign-in.
 - **Models:** deterministic Python nodes in a LangGraph pipeline. No LLM API key is used.
 
 ## How it works
@@ -266,7 +266,9 @@ continues when history is unavailable; interrupted refreshes still block props.
 Each full run requests one budgeted sportsbook h2h snapshot per league before
 props use the remaining daily/rolling allowance. Kalshi and PrizePicks collection
 continue when that allowance is exhausted, and budget omissions remain degraded.
-Both daily and monitor evidence archives pass the same secret gate before upload.
+Daily and monitor evidence is secret-scanned and remains on the ephemeral runner
+filesystem. These workflows do not upload raw evidence as Actions artifacts or
+releases and do not create a durable raw backup.
 A completed refresh records a successful ingestion attempt; it does not
 prove that the upstream provider has supplied every recently completed game.
 
@@ -294,12 +296,16 @@ cadence leaves room under a $0 account budget at observed typical job durations,
 but does not guarantee available monthly minutes or continuous freshness. The separate **Live paid market data**
 schedule depends only on `DATA_PIPELINE_ENABLED=true` and retains the paid
 provider path. The public flag cannot enable sportsbook, PrizePicks, prop scans,
-or paid polling. Each successful public job also requires production to expose
-the exact market and schedule capture timestamps from that run. Clear the public
-flag to stop the public schedule.
-Collection credentials are step-scoped: checkout, tool setup, deployed-readiness,
-secret-scanning, and artifact-upload steps do not receive database or provider
-secrets.
+or paid polling. For non-CFB public jobs, readiness verifies exact published
+snapshot receipts through restricted database reads, then accepts either the
+owner-only response contract or verified containment of live routes (403 and
+`no-store`). Neither contract proves an authenticated owner session. CFB uses
+its separate exact published-slate receipt check; its raw collection evidence
+remains on the runner.
+Clear the public flag to stop the public schedule.
+Collection credentials are step-scoped: checkout, tool setup and secret scanning
+do not receive database or provider secrets. Snapshot-receipt verification
+receives restricted database credentials; it does not repeat quote collection.
 
 Public API success responses keep `Cache-Control: no-store` for browsers while
 using a Vercel-only CDN lifetime: 30 seconds for actionable prices, 60 seconds for
@@ -310,7 +316,8 @@ cached. UI polling refreshes the live shortlist without reloading the larger
 research archive; the Players archive refreshes every ten minutes or on demand.
 These controls reduce future Supabase database egress but do not reset usage that
 has already accrued in the current billing cycle.
-Clean evidence passes the credential/secret scan before public artifact upload.
+Clean evidence passes the credential/secret scan and remains on the runner;
+passing the scan does not authorize publication of future raw research evidence.
 GitHub's periodic schedule remains unsuitable for continuous or low-latency arbitrage monitoring;
 the dashboard continues to identify stale quotes between captures.
 
@@ -328,11 +335,12 @@ policy is 20 daily and 450 rolling credits from existing free API-key quota.
 Coverage is limited by that allowance. Do not buy credits, enable billing or
 change these limits to make a scan run. Never clear usage records to reset a budget.
 
-GitHub's **Live paid market data → watch** operation publishes snapshots and retains public
-evidence artifacts for 90 days. Download archives for longer retention. Replay
-checks the capture hash and recomputes the same comparisons without network
-access; it does not infer fills or returns. Scheduled watch polling is not yet
-enabled. The existing 30-minute schedule is unsuitable for short-lived arbitrage.
+GitHub's **Live paid market data → watch** operation publishes approved dashboard
+snapshots. Raw evidence remains on the ephemeral runner filesystem, with no
+artifact or release upload and no durable raw backup. Offline replay requires a
+separately retained, authorized local archive; it checks the capture hash without
+network access and does not infer fills or returns. Scheduled watch polling is
+not enabled. The existing 30-minute schedule is unsuitable for short-lived arbitrage.
 
 Hosted credentials must use restricted roles from `python -m sportsbet.db.access`:
 the dashboard receives only the reader's `DATABASE_URL`; the worker receives
