@@ -1,0 +1,84 @@
+name: NBA history recovery
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: 'NBA season start year from the reviewed gap diagnostic'
+        type: string
+        required: true
+      before:
+        description: 'Exclusive past date (YYYY-MM-DD); only older missing finals'
+        type: string
+        required: true
+      schedule_sha256:
+        description: 'Reviewed exact schedule asset SHA-256'
+        type: string
+        required: true
+      missing_game_ids_sha256:
+        description: 'Reviewed exact missing NBA game-ID membership SHA-256'
+        type: string
+        required: true
+      max_games:
+        description: 'Reviewed maximum missing games (1-500)'
+        type: string
+        required: true
+        default: '325'
+      apply:
+        description: 'Collect and commit the fully validated pinned gap; false only plans'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: public-market-data
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&
+      github.repository_id == '1199906339' && github.actor_id == '76501505'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: pip install uv==0.11.32
+      - run: uv sync --locked
+      - name: Plan or apply the exact reviewed historical gap without quotes
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_ASYNC: ${{ secrets.DATABASE_URL_ASYNC }}
+          RECOVERY_SEASON: ${{ inputs.season }}
+          RECOVERY_BEFORE: ${{ inputs.before }}
+          RECOVERY_SCHEDULE_SHA256: ${{ inputs.schedule_sha256 }}
+          RECOVERY_MISSING_IDS_SHA256: ${{ inputs.missing_game_ids_sha256 }}
+          RECOVERY_MAX_GAMES: ${{ inputs.max_games }}
+          RECOVERY_APPLY: ${{ inputs.apply }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            --season "$RECOVERY_SEASON"
+            --before "$RECOVERY_BEFORE"
+            --schedule-sha256 "$RECOVERY_SCHEDULE_SHA256"
+            --missing-game-ids-sha256 "$RECOVERY_MISSING_IDS_SHA256"
+            --max-games "$RECOVERY_MAX_GAMES"
+          )
+          if [[ "$RECOVERY_APPLY" == true ]]; then args+=(--apply); fi
+          uv run --locked python -m sportsbet.ingestion.nba_history_recovery "${args[@]}"
+      - name: Report local-only historical evidence
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### NBA historical gap recovery'
+            echo 'No quote collection, prop scans, refresh-success publication, or model execution is performed.'
+            echo 'Any raw recovery source package remains on the ephemeral runner filesystem.'
+            echo 'No artifact/release upload, durable raw backup, or recurring collector is created.'
+            echo 'Recovery receipts cover only the reviewed historical gap; they do not admit a pick or restore original frozen evidence.'
+          } >> "$GITHUB_STEP_SUMMARY"

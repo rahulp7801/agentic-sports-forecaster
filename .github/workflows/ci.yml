@@ -135,6 +135,10 @@ jobs:
       - run: uv run --locked pytest tests/test_migrations.py -q
       - run: uv run --locked alembic upgrade head
       - run: uv run --locked pytest tests/test_schema.py tests/test_hosted_storage.py tests/test_worker_postgres.py tests/test_cfb_supplement_postgres.py tests/test_cfb_revision_postgres.py tests/test_nfl_supplement_postgres.py tests/test_nfl_primary_revision_postgres.py tests/test_ngs_partition_postgres.py tests/test_nba_participation_postgres.py tests/test_injury_context_postgres.py tests/test_db_access.py tests/test_forecast_pages_postgres.py tests/test_private_waitlist_postgres.py tests/test_waitlist_provision.py tests/test_upsert_postgres.py -q
+      - name: Verify NBA history recovery transactions against PostgreSQL
+        run: |
+          test -n "$SPORTSBET_TEST_DATABASE_URL"
+          uv run --locked pytest tests/test_nba_history_recovery_postgres.py -q
       - name: Verify locked migration-only environment against local schema
         env:
           PSYCOPG_IMPL: python
