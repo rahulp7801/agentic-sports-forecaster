@@ -1,12 +1,13 @@
 """Pinned offline repair against disposable PostgreSQL, including real rollback.
 
-All source bytes are synthetic and local. The shared pg_engine fixture requires
-the explicit disposable test database; this file never selects a production DB.
+All source bytes are synthetic and local. An explicitly configured disposable
+test database must be reachable; this file never selects a production DB.
 """
 import copy
 from datetime import date, datetime, timezone
 import hashlib
 import json
+import os
 import uuid
 from unittest.mock import MagicMock
 
@@ -30,7 +31,53 @@ def prohibit_provider_calls(monkeypatch):
 
 
 @pytest.fixture
-def repair_case(pg_engine, tmp_path):
+def recovery_pg_engine():
+    engine = _open_test_engine()
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def _open_test_engine():
+    url = os.environ.get('SPORTSBET_TEST_DATABASE_URL')
+    if not url:
+        pytest.skip('SPORTSBET_TEST_DATABASE_URL not set')
+    engine = None
+    try:
+        engine = sa.create_engine(url, connect_args={'connect_timeout': 3})
+        with engine.connect():
+            pass
+    except Exception as exc:
+        if engine is not None:
+            engine.dispose()
+        pytest.fail(f'Configured test PostgreSQL unavailable ({type(exc).__name__})', pytrace=False)
+    return engine
+
+
+def test_unconfigured_postgres_skips_without_selecting_another_database(monkeypatch):
+    monkeypatch.delenv('SPORTSBET_TEST_DATABASE_URL', raising=False)
+    factory = MagicMock(side_effect=AssertionError('No database may be selected'))
+    monkeypatch.setattr(sa, 'create_engine', factory)
+    with pytest.raises(pytest.skip.Exception, match='SPORTSBET_TEST_DATABASE_URL not set'):
+        _open_test_engine()
+    factory.assert_not_called()
+
+
+def test_configured_unreachable_postgres_fails_instead_of_skipping(monkeypatch):
+    monkeypatch.setenv('SPORTSBET_TEST_DATABASE_URL', 'postgresql+psycopg://test-only/recovery')
+    engine = MagicMock()
+    engine.connect.side_effect = RuntimeError('PRIVATE_CONNECTION_DETAILS')
+    monkeypatch.setattr(sa, 'create_engine', MagicMock(return_value=engine))
+    with pytest.raises(pytest.fail.Exception) as caught:
+        _open_test_engine()
+    assert str(caught.value) == 'Configured test PostgreSQL unavailable (RuntimeError)'
+    engine.dispose.assert_called_once_with()
+
+
+@pytest.fixture
+def repair_case(recovery_pg_engine, tmp_path):
+    pg_engine = recovery_pg_engine
     # Canonical, generated test identities do not collide with any retained rows.
     while True:
         game = f'00225{uuid.uuid4().int % 100000:05d}'
