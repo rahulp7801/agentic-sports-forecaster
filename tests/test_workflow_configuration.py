@@ -487,3 +487,25 @@ def test_public_landing_release_is_manual_owner_scoped_and_keeps_all_real_code_g
         "continue-on-error", "cancelled()", "failure()", "retry", "needs.release-plan.outputs.deploy",
     ):
         assert forbidden not in job
+
+
+def test_nba_history_recovery_is_manual_owner_only_and_has_no_quote_credentials() -> None:
+    source = (WORKFLOW.parent / "nba-history-recovery.yml").read_text(encoding="utf-8")
+    assert "  workflow_dispatch:" in source and not _schedules(source)
+    assert "  push:" not in source and "  pull_request:" not in source
+    for guard in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/master'",
+                  "github.repository_id == '1199906339'", "github.actor_id == '76501505'"):
+        assert guard in source
+    assert "runs-on: ubuntu-latest" in source and "persist-credentials: false" in source
+    assert "group: public-market-data" in source and "cancel-in-progress: false" in source
+    assert "permissions:\n  contents: read" in source
+    for forbidden in ("ODDS_API_KEY", "KALSHI", "VERCEL", "upload-artifact", "gh release",
+                      "sportsbet.daily", "sportsbet.scan", "sportsbet.market_watch", "sportsbet.refresh"):
+        assert forbidden not in source
+    assert "type: boolean\n        default: false" in source
+    assert "sportsbet.ingestion.nba_history_recovery" in source
+    assert '--missing-game-ids-sha256 "$RECOVERY_MISSING_IDS_SHA256"' in source
+    assert '--schedule-sha256 "$RECOVERY_SCHEDULE_SHA256"' in source
+    assert '--max-games "$RECOVERY_MAX_GAMES"' in source
+    # Dispatch values stay quoted data rather than executable shell interpolation.
+    assert "${{ inputs." not in source.split("        run: |", 1)[1]
