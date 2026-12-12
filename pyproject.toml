@@ -11,6 +11,9 @@ requires-python = ">=3.12"
 dependencies = [
     "langgraph>=1.2.14,<2",
     "langgraph-checkpoint-sqlite>=3.0,<4",
+    # These upstream releases replace vulnerable orjson with meteorjson.
+    "langgraph-sdk>=0.4.17,<0.5",
+    "langsmith>=0.16.12,<1",
     "alembic>=1.13",
     "sqlalchemy>=2.0",
     "asyncpg>=0.29",
