@@ -113,6 +113,77 @@ def test_opening_season_backfill_and_daily_refresh():
         assert engine.dispose.call_count == 4
 
 
+@pytest.mark.parametrize('failed_call,stage,completed_calls,unstarted_calls',[
+    ('ingest_games_seasons','nfl_games',[],
+     ['ingest_player_stats_seasons','ingest_snap_counts_seasons','ingest_ngs_seasons']),
+    ('ingest_player_stats_seasons','nfl_player_stats',['ingest_games_seasons'],
+     ['ingest_snap_counts_seasons','ingest_ngs_seasons']),
+    ('ingest_snap_counts_seasons','nfl_snap_counts',
+     ['ingest_games_seasons','ingest_player_stats_seasons'],['ingest_ngs_seasons']),
+])
+def test_nfl_history_stage_failure_is_redacted_and_preserves_failure_order(
+        monkeypatch,capsys,failed_call,stage,completed_calls,unstarted_calls):
+    from sportsbet import refresh as module
+
+    engine=MagicMock()
+    calls={name:MagicMock() for name in (
+        'ingest_games_seasons','ingest_player_stats_seasons',
+        'ingest_snap_counts_seasons','ingest_ngs_seasons')}
+    cause=RuntimeError('postgresql://worker:private-stage-key@private-db.invalid/data')
+    cause.sqlstate='57014'
+    failure=OperationalError('SELECT PRIVATE_STAGE_SQL',{'private_parameter':'private-stage-key'},cause)
+    calls[failed_call].side_effect=failure
+    monkeypatch.setattr(module,'get_sync_engine',lambda:engine)
+    for name,call in calls.items():
+        monkeypatch.setattr(module,name,call)
+
+    with pytest.raises(OperationalError) as caught:
+        module.refresh('nfl',date(2026,12,12))
+
+    assert caught.value is failure
+    calls[failed_call].assert_called_once_with([2026],engine)
+    for name in completed_calls:
+        calls[name].assert_called_once_with([2026],engine)
+    for name in unstarted_calls:
+        calls[name].assert_not_called()
+    engine.dispose.assert_called_once()
+    output=capsys.readouterr()
+    assert output.out==''
+    assert json.loads(output.err)=={
+        'schema_version':1,'diagnostic_kind':'operation_failure',
+        'operation':'history_refresh','stage':stage,
+        'error_type':'OperationalError','sqlstate':'57014'}
+    for secret in ('PRIVATE_STAGE_SQL','private_parameter','private-stage-key','private-db.invalid'):
+        assert secret not in output.err
+
+
+def test_optional_nfl_ngs_failure_is_redacted_without_failing_base_history(monkeypatch,capsys):
+    from sportsbet import refresh as module
+
+    engine=MagicMock()
+    monkeypatch.setattr(module,'get_sync_engine',lambda:engine)
+    for name in ('ingest_games_seasons','ingest_player_stats_seasons','ingest_snap_counts_seasons'):
+        monkeypatch.setattr(module,name,MagicMock())
+    cause=RuntimeError('postgresql://worker:private-ngs-key@private-ngs.invalid/data')
+    cause.sqlstate='57014'
+    failure=OperationalError('SELECT PRIVATE_NGS_SQL',{'private_parameter':'private-ngs-key'},cause)
+    ngs=MagicMock(side_effect=failure)
+    monkeypatch.setattr(module,'ingest_ngs_seasons',ngs)
+
+    assert module.refresh('nfl',date(2026,12,12))=={
+        'provider':'nflverse','next_gen_stats':{'status':'failed','error_type':'OperationalError'}}
+    ngs.assert_called_once_with([2025,2026],engine)
+    engine.dispose.assert_called_once()
+    output=capsys.readouterr()
+    assert output.out==''
+    assert json.loads(output.err)=={
+        'schema_version':1,'diagnostic_kind':'operation_failure',
+        'operation':'history_refresh','stage':'nfl_ngs',
+        'error_type':'OperationalError','sqlstate':'57014'}
+    for secret in ('PRIVATE_NGS_SQL','private_parameter','private-ngs-key','private-ngs.invalid'):
+        assert secret not in output.err
+
+
 def test_nba_empty_current_season_retains_honest_coverage():
     engine=MagicMock()
     with patch('sportsbet.refresh.get_sync_engine',return_value=engine), \
