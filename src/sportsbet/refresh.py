@@ -26,12 +26,16 @@ def refresh(sport: str, today: date, backfill: bool = False):
     ngs: dict = {}
     try:
         if sport == 'nfl':
-            ingest_games_seasons(years, engine)
-            ingest_player_stats_seasons(years, engine)
-            ingest_snap_counts_seasons(years, engine)
+            with failure_stage('history_refresh','nfl_games'):
+                ingest_games_seasons(years, engine)
+            with failure_stage('history_refresh','nfl_player_stats'):
+                ingest_player_stats_seasons(years, engine)
+            with failure_stage('history_refresh','nfl_snap_counts'):
+                ingest_snap_counts_seasons(years, engine)
             ngs_years=sorted(set(years+[start-1]))
             try:
-                ngs=ingest_ngs_seasons(ngs_years,engine)
+                with failure_stage('history_refresh','nfl_ngs'):
+                    ngs=ingest_ngs_seasons(ngs_years,engine)
                 ngs['status']='complete'
             except Exception as exc:
                 # Optional tracking context cannot make the source-backed base
