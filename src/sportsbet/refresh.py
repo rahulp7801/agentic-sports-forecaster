@@ -63,7 +63,8 @@ def refresh(sport: str, today: date, backfill: bool = False):
                     emit_failure(exc,operation='history_refresh',stage='nba_primary')
                     raise
         else:
-            coverage=[ingest_cfb_gamelogs_season(season,engine) for season in years]
+            with failure_stage('history_refresh','cfb_gamelogs'):
+                coverage=[ingest_cfb_gamelogs_season(season,engine) for season in years]
             return {'provider':'sportsdataverse_espn','seasons':coverage}
         if sport=='nfl':
             return {'provider':'nflverse','next_gen_stats':ngs}

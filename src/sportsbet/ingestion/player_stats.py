@@ -12,6 +12,7 @@ import gc
 from datetime import datetime, timezone
 from sportsbet.ingestion.upsert import upsert_rows
 from sportsbet.ingestion.provenance import stat_batch_sha256, stat_row_sha256
+from sportsbet.diagnostics import emit_failure, failure_stage
 
 import polars as pl
 import nflreadpy as nfl  # NOT nfl_data_py — archived Sep 2025
@@ -64,8 +65,10 @@ def ingest_player_stats_seasons(
     """Load player weekly stats for the specified seasons.
 
     Applies column whitelist and renames nflreadpy fields to match the
-    player_stats schema. Upserts stats and enriches unambiguous schedule context
-    in one transaction, so a failed refresh cannot publish partially updated rows.
+    player_stats schema. Stats and schedule context share one transaction per
+    season; a later failure does not undo completed earlier seasons. The existing
+    provenance predicate skips identical source replays, and schedule enrichment
+    skips identical context tuples while retaining missing/ambiguous NULLs.
 
     Args:
         seasons: List of NFL season years to ingest.
@@ -77,7 +80,8 @@ def ingest_player_stats_seasons(
     for season in seasons:
         log.info("player_stats_load_start", season=season)
 
-        df: pl.DataFrame = nfl.load_player_stats([season])
+        with failure_stage('nfl_player_stats', 'source'):
+            df: pl.DataFrame = nfl.load_player_stats([season])
 
         if "season_type" in df.columns:
             df = df.filter(pl.col("season_type") == "REG")
@@ -121,13 +125,17 @@ def ingest_player_stats_seasons(
         frame['source_sha256']=batch_hash
         frame['source_record_sha256']=record_hashes
         frame['source_observed_at']=datetime.now(timezone.utc)
-        with engine.begin() as conn:
-            frame.to_sql(
-                "player_stats", conn, if_exists="append", index=False, chunksize=1000,
-                method=upsert_rows(['player_id', 'season', 'week'],
-                    preserve_observation_on_unchanged=True),
-            )
-            conn.execute(sa.text('''
+        stage = 'transaction'
+        try:
+            with engine.begin() as conn:
+                stage = 'write'
+                frame.to_sql(
+                    "player_stats", conn, if_exists="append", index=False, chunksize=1000,
+                    method=upsert_rows(['player_id', 'season', 'week'],
+                        preserve_observation_on_unchanged=True, skip_unchanged_updates=True),
+                )
+                stage = 'schedule_context'
+                conn.execute(sa.text('''
                 WITH team_games AS (
                     SELECT season,week,home_team AS team,away_team AS opponent,'home' AS venue
                     FROM games WHERE season=:season
@@ -142,7 +150,17 @@ def ingest_player_stats_seasons(
                     SELECT g.opponent,g.venue FROM unambiguous g
                     WHERE p.season=g.season AND p.week=g.week AND p.team=g.team
                 ) WHERE p.season=:season
-            '''), {'season':season})
+                  AND (p.opponent_team IS DISTINCT FROM (
+                        SELECT g.opponent FROM unambiguous g
+                        WHERE p.season=g.season AND p.week=g.week AND p.team=g.team)
+                    OR p.home_away IS DISTINCT FROM (
+                        SELECT g.venue FROM unambiguous g
+                        WHERE p.season=g.season AND p.week=g.week AND p.team=g.team))
+                '''), {'season':season})
+                stage = 'commit'
+        except Exception as exc:
+            emit_failure(exc, operation='nfl_player_stats', stage=stage)
+            raise
 
         del df
         gc.collect()

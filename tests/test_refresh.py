@@ -184,6 +184,45 @@ def test_optional_nfl_ngs_failure_is_redacted_without_failing_base_history(monke
         assert secret not in output.err
 
 
+@pytest.mark.parametrize('failed_season',[2024,2025,2026])
+def test_cfb_history_failure_keeps_exception_and_completed_season_order(
+        monkeypatch,capsys,failed_season):
+    from sportsbet import refresh as module
+
+    engine=MagicMock()
+    cause=RuntimeError('postgresql://worker:private-cfb-key@private-cfb.invalid/data')
+    cause.sqlstate='57014'
+    failure=OperationalError('SELECT PRIVATE_CFB_SQL',{'private_parameter':'private-cfb-key'},cause)
+    attempted=[]
+    completed=[]
+
+    def ingest(season,connection):
+        assert connection is engine
+        attempted.append(season)
+        if season==failed_season:
+            raise failure
+        completed.append(season)
+        return {'season':season,'rows':12}
+
+    monkeypatch.setattr(module,'get_sync_engine',lambda:engine)
+    monkeypatch.setattr(module,'ingest_cfb_gamelogs_season',ingest)
+    with pytest.raises(OperationalError) as caught:
+        module.refresh('cfb',date(2026,12,13),backfill=True)
+
+    assert caught.value is failure
+    assert attempted==list(range(2024,failed_season+1))
+    assert completed==list(range(2024,failed_season))
+    engine.dispose.assert_called_once()
+    output=capsys.readouterr()
+    assert output.out==''
+    assert json.loads(output.err)=={
+        'schema_version':1,'diagnostic_kind':'operation_failure',
+        'operation':'history_refresh','stage':'cfb_gamelogs',
+        'error_type':'OperationalError','sqlstate':'57014'}
+    for secret in ('PRIVATE_CFB_SQL','private_parameter','private-cfb-key','private-cfb.invalid'):
+        assert secret not in output.err
+
+
 def test_nba_empty_current_season_retains_honest_coverage():
     engine=MagicMock()
     with patch('sportsbet.refresh.get_sync_engine',return_value=engine), \
