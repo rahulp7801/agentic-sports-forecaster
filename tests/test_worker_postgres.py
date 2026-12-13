@@ -525,6 +525,194 @@ def test_nfl_refresh_preserves_first_stat_and_snap_receipts_until_correction():
         engine.dispose()
 
 
+@pytest.fixture
+def nfl_player_stats_replay_case(monkeypatch):
+    from sportsbet.ingestion import player_stats as module
+
+    engine = sa.create_engine(os.environ['SPORTSBET_TEST_DATABASE_URL'])
+    identity, neighbor, other = [uuid.uuid4().hex[:19] for _ in range(3)]
+    game = uuid.uuid4().hex[:19]
+    team, opponent, replacement = ['Z' + uuid.uuid4().hex[:2].upper(),
+                                    'Y' + uuid.uuid4().hex[:2].upper(),
+                                    'X' + uuid.uuid4().hex[:2].upper()]
+    stat = dict(player_id=identity, player_display_name='Replay fixture', recent_team=team,
+                season=2026, week=1, season_type='REG', passing_yards=200,
+                rushing_yards=3, receiving_yards=25, receptions=3)
+
+    class ObservationClock:
+        current = datetime(2026, 10, 1, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz):
+            return cls.current
+
+    monkeypatch.setattr(module, 'datetime', ObservationClock)
+
+    def refresh(rows, season=2026):
+        with patch.object(module.nfl, 'load_player_stats', return_value=pl.DataFrame(rows)):
+            module.ingest_player_stats_seasons([season], engine)
+
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text('''INSERT INTO games
+                (game_id,season,week,game_date,home_team,away_team)
+                VALUES (:id,2026,1,'2026-09-10',:team,:opponent)'''),
+                {'id': game, 'team': team, 'opponent': opponent})
+        yield dict(engine=engine, player=identity, neighbor=neighbor, other=other,
+                   game=game, team=team, opponent=opponent, replacement=replacement,
+                   stat=stat, clock=ObservationClock, refresh=refresh)
+    finally:
+        with engine.begin() as conn:
+            args = {'a': identity, 'b': neighbor, 'c': other}
+            conn.execute(sa.text('DELETE FROM public.nfl_primary_revisions '
+                                 'WHERE player_id IN (:a,:b,:c)'), args)
+            conn.execute(sa.text('DELETE FROM player_stats WHERE player_id IN (:a,:b,:c)'), args)
+            conn.execute(sa.text('DELETE FROM games WHERE game_id IN (:id,:duplicate)'),
+                         {'id': game, 'duplicate': game + 'x'})
+        engine.dispose()
+
+
+def _nfl_player_stats_snapshot(engine, player):
+    with engine.connect() as conn:
+        return dict(conn.execute(sa.text('''SELECT ctid::text AS tuple_id,
+            xmin::text AS transaction_id,player_name,season,week,team,opponent_team,home_away,
+            passing_yards,rushing_yards,receiving_yards,receptions,source_provider,
+            source_observed_at,source_sha256,source_record_sha256
+            FROM player_stats WHERE player_id=:id'''), {'id': player}).mappings().one())
+
+
+def _nfl_player_stats_revision_count(engine, player):
+    with engine.connect() as conn:
+        return conn.execute(sa.text('SELECT count(*) FROM public.nfl_primary_revisions '
+                                   'WHERE player_id=:id'), {'id': player}).scalar_one()
+
+
+@pytest.mark.parametrize('field,value,core_hash_changes', [
+    ('player_display_name', 'Corrected display name', False),
+    ('receiving_yards', 26, True),
+])
+def test_nfl_identical_replay_keeps_tuple_and_receipts_but_real_corrections_write(
+        nfl_player_stats_replay_case, field, value, core_hash_changes):
+    case = nfl_player_stats_replay_case
+    engine, stat = case['engine'], case['stat']
+    case['refresh']([stat])
+    original = _nfl_player_stats_snapshot(engine, case['player'])
+    assert (original['opponent_team'], original['home_away']) == (case['opponent'], 'home')
+    assert _nfl_player_stats_revision_count(engine, case['player']) == 0
+
+    case['clock'].current += timedelta(days=1)
+    neighbor = stat | dict(player_id=case['neighbor'], player_display_name='Other fixture',
+                           receiving_yards=10, receptions=1)
+    case['refresh']([stat, neighbor])  # A changed batch must not rewrite the retained row.
+    assert _nfl_player_stats_snapshot(engine, case['player']) == original
+    assert _nfl_player_stats_revision_count(engine, case['player']) == 0
+
+    case['clock'].current += timedelta(days=1)
+    case['refresh']([stat | {field: value}, neighbor])
+    corrected = _nfl_player_stats_snapshot(engine, case['player'])
+    assert corrected['tuple_id'] != original['tuple_id']
+    assert corrected['transaction_id'] != original['transaction_id']
+    assert corrected['source_observed_at'] == case['clock'].current
+    assert corrected['source_observed_at'] > original['source_observed_at']
+    assert (corrected['source_record_sha256'] != original['source_record_sha256']) is core_hash_changes
+    assert corrected['player_name'] == (value if field == 'player_display_name' else stat['player_display_name'])
+    assert corrected['receiving_yards'] == (value if field == 'receiving_yards' else stat['receiving_yards'])
+    assert _nfl_player_stats_revision_count(engine, case['player']) == 1
+    with engine.connect() as conn:
+        archived = conn.execute(sa.text('''SELECT row_data,record_available_at,replaced_at
+            FROM public.nfl_primary_revisions WHERE player_id=:id'''),
+            {'id': case['player']}).one()
+        assert archived[0]['player_name'] == original['player_name']
+        assert archived[0]['source_sha256'] == original['source_sha256']
+        assert archived[0]['source_record_sha256'] == original['source_record_sha256']
+        assert archived[1] == original['source_observed_at']
+        assert archived[2] >= corrected['source_observed_at']
+
+
+@pytest.mark.parametrize('schedule_change', ['corrected', 'missing', 'ambiguous'])
+def test_nfl_context_only_changes_preserve_receipts_and_other_seasons(
+        nfl_player_stats_replay_case, schedule_change):
+    case = nfl_player_stats_replay_case
+    engine, stat = case['engine'], case['stat']
+    case['refresh']([stat])
+    original = _nfl_player_stats_snapshot(engine, case['player'])
+    other = stat | dict(player_id=case['other'], season=2025)
+    case['refresh']([other], season=2025)
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE player_stats SET opponent_team='OLD',home_away='away' "
+                             'WHERE player_id=:id'), {'id': case['other']})
+        if schedule_change == 'corrected':
+            conn.execute(sa.text('UPDATE games SET away_team=:opponent WHERE game_id=:id'),
+                         {'opponent': case['replacement'], 'id': case['game']})
+        elif schedule_change == 'missing':
+            conn.execute(sa.text('DELETE FROM games WHERE game_id=:id'), {'id': case['game']})
+        else:
+            conn.execute(sa.text('''INSERT INTO games
+                (game_id,season,week,game_date,home_team,away_team)
+                VALUES (:id,2026,1,'2026-09-11',:team,:opponent)'''),
+                {'id': case['game'] + 'x', 'team': case['team'], 'opponent': case['replacement']})
+    untouched = _nfl_player_stats_snapshot(engine, case['other'])
+
+    case['clock'].current += timedelta(days=1)
+    case['refresh']([stat])
+    changed = _nfl_player_stats_snapshot(engine, case['player'])
+    expected = (case['replacement'], 'home') if schedule_change == 'corrected' else (None, None)
+    assert (changed['opponent_team'], changed['home_away']) == expected
+    assert changed['tuple_id'] != original['tuple_id']
+    for key in ('source_provider', 'source_observed_at', 'source_sha256', 'source_record_sha256'):
+        assert changed[key] == original[key]
+    assert _nfl_player_stats_revision_count(engine, case['player']) == 0
+    assert _nfl_player_stats_snapshot(engine, case['other']) == untouched
+
+    case['clock'].current += timedelta(days=1)
+    case['refresh']([stat])
+    assert _nfl_player_stats_snapshot(engine, case['player']) == changed
+    assert _nfl_player_stats_snapshot(engine, case['other']) == untouched
+    assert _nfl_player_stats_revision_count(engine, case['player']) == 0
+
+
+def test_nfl_context_failure_rolls_back_actual_current_season_upserts_and_revisions(
+        nfl_player_stats_replay_case):
+    case = nfl_player_stats_replay_case
+    engine, stat = case['engine'], case['stat']
+    case['refresh']([stat])
+    original = _nfl_player_stats_snapshot(engine, case['player'])
+    in_flight = {}
+    cause = RuntimeError('fixture cancellation')
+    cause.sqlstate = '57014'
+    failure = sa.exc.OperationalError('fixture context operation', {}, cause)
+
+    def reject_context(conn, cursor, statement, parameters, context, executemany):
+        if 'WITH team_games AS' not in statement or 'UPDATE player_stats p' not in statement:
+            return
+        in_flight['value'] = conn.execute(sa.text('SELECT receiving_yards FROM player_stats '
+                                                'WHERE player_id=:id'),
+                                         {'id': case['player']}).scalar_one()
+        in_flight['new_rows'] = conn.execute(sa.text('SELECT count(*) FROM player_stats '
+                                                   'WHERE player_id=:id'),
+                                            {'id': case['neighbor']}).scalar_one()
+        in_flight['archives'] = conn.execute(sa.text('SELECT count(*) FROM public.nfl_primary_revisions '
+                                                   'WHERE player_id=:id'),
+                                            {'id': case['player']}).scalar_one()
+        raise failure
+
+    case['clock'].current += timedelta(days=1)
+    neighbor = stat | dict(player_id=case['neighbor'], player_display_name='Rollback fixture')
+    sa.event.listen(engine, 'before_cursor_execute', reject_context)
+    try:
+        with pytest.raises(sa.exc.OperationalError) as caught:
+            case['refresh']([stat | dict(receiving_yards=26), neighbor])
+        assert caught.value is failure
+    finally:
+        sa.event.remove(engine, 'before_cursor_execute', reject_context)
+    assert in_flight == {'value': 26, 'new_rows': 1, 'archives': 1}
+    assert _nfl_player_stats_snapshot(engine, case['player']) == original
+    assert _nfl_player_stats_revision_count(engine, case['player']) == 0
+    with engine.connect() as conn:
+        assert conn.execute(sa.text('SELECT count(*) FROM player_stats WHERE player_id=:id'),
+                            {'id': case['neighbor']}).scalar_one() == 0
+
+
 @pytest.mark.parametrize('sport', ['nba', 'nfl'])
 async def test_scan_graph_runs_real_sql_and_excludes_target_game(sport, tmp_path):
     url = os.environ['SPORTSBET_TEST_DATABASE_URL'].replace('postgresql+psycopg://', 'postgresql://')
