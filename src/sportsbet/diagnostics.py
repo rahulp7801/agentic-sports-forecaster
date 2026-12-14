@@ -13,6 +13,7 @@ PROFILE_UNAVAILABLE_REASONS = frozenset({
 
 
 FAILURE_STAGES = {
+    'public_schema_preflight': frozenset({'config', 'current_heads'}),
     'waitlist_provision': frozenset({'arguments', 'context', 'credential_prepare', 'provider_setup',
         'provider_attest', 'provider_team', 'provider_project', 'provider_identity',
         'environment_metadata', 'connect', 'schema_read', 'role_read', 'existing_entry',

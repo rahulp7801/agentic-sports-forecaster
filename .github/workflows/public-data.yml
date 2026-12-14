@@ -62,7 +62,7 @@ jobs:
         id: schema
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: uv run --locked alembic current --check-heads
+        run: uv run --locked python ops/verify_public_schema.py
       - name: Stage free NFL source receipts before the next market capture
         if: env.OPERATION == 'public_daily' && (env.SPORT == 'both' || env.SPORT == 'nfl')
         continue-on-error: true
