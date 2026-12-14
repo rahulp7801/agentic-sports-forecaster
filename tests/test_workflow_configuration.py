@@ -151,7 +151,16 @@ def test_hosted_schema_is_migrated_after_ci_and_checked_before_collection_and_de
     ci = CI_WORKFLOW.read_text(encoding="utf-8")
     check = "uv run --locked alembic current --check-heads"
     assert data.index(check) < data.index("name: Collect live market data")
-    assert public.index(check) < public.index("name: Update public market data")
+    public_check = "uv run --locked python ops/verify_public_schema.py"
+    assert public.index(public_check) < public.index("name: Stage free NFL source receipts")
+    assert public.index(public_check) < public.index("name: Update public market data")
+    public_schema = _step(public, "Verify hosted schema is at the application head")
+    assert "id: schema" in public_schema
+    assert "DATABASE_URL: ${{ secrets.DATABASE_URL }}" in public_schema
+    assert f"        run: {public_check}" in public_schema.splitlines()
+    assert "continue-on-error" not in public_schema
+    assert "DATABASE_MIGRATION_URL" not in public_schema
+    assert "DASHBOARD_DATABASE_URL" not in public_schema
 
     schema_job = _job(ci, "production-schema")
     assert _needs(schema_job) == {
