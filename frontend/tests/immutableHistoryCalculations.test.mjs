@@ -183,7 +183,7 @@ test('already resolved submillisecond chronology calculates without re-entering 
 
 test('private extraction imports the resolved context only as a type and never invokes old admission or a source reader',()=>{
   const source=readFileSync(new URL('../lib/immutableHistoryCalculations.ts',import.meta.url),'utf8');
-  const imports=[...source.matchAll(/^import[^\n]+/gm)].map(match=>match[0]);
+  const imports=[...source.matchAll(/^import[^\r\n]+/gm)].map(match=>match[0]);
   assert.deepEqual(imports,["import type {ImmutableForecastContext} from './immutableForecastHistory.ts';",
     "import {publicGameLogs,validPlayerId} from './publicGameLogs.ts';"]);
   assert.doesNotMatch(source,/historyObservedBefore|historyCutoff|capturedRosterTeam|\.\/forecastHistory|\.\/pickCardForm/);
