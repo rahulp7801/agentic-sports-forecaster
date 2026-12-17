@@ -52,6 +52,21 @@ def test_final_box_score_zero_dnp_and_exact_official_name_fallback():
     with pytest.raises(ValueError,match='verified NBA identity'): parse(data,game,players,teams,names)
 
 
+def test_unflagged_zero_stat_dnp_is_skipped_without_identity():
+    # Observed in real ESPN finals: coach's-decision DNP without didNotPlay.
+    data,game,players,teams=example()
+    group=data['boxscore']['players'][0]['statistics'][0]
+    group['athletes'].append(dict(athlete={'id':'unmapped'},didNotPlay=False,active=False,
+        stats=['--','0','0','0','0','0','0-0']))
+    assert len(parse(data,game,players,teams))==10
+
+
+def test_dash_minutes_with_any_recorded_stat_still_fails():
+    data,game,players,teams=example()
+    data['boxscore']['players'][0]['statistics'][0]['athletes'][0]['stats'][0]='--'
+    with pytest.raises(ValueError,match='playing time'): parse(data,game,players,teams)
+
+
 @pytest.mark.parametrize('failure',['missing_stat','unknown_player','duplicate_player','wrong_date','wrong_team',
     'not_final','playoffs','invalid_minutes','invalid_threes','duplicate_team','duplicate_stat'])
 def test_unusable_box_scores_fail_before_storage(failure):
