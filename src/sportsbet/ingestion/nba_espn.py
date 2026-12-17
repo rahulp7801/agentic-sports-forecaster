@@ -102,6 +102,17 @@ def official_names(rows) -> dict:
     return names
 
 
+def _unflagged_non_participant(keys: list, entry: dict) -> bool:
+    """ESPN sometimes lists a coach's-decision DNP without didNotPlay: minutes
+    '--' and every other stat zero. A '--' row with any recorded stat stays invalid."""
+    stats=entry.get('stats')
+    if not isinstance(stats,list) or len(stats)!=len(keys):
+        return False
+    values=dict(zip(keys,stats))
+    return values.get('minutes')=='--' and all(
+        value in ('0','0-0') for key,value in values.items() if key!='minutes')
+
+
 def parse_game(data: dict, season: int, game: dict, players: dict, teams: dict,
                source_hash: str, received: datetime, names: dict | None = None) -> list[dict]:
     header=data['header']
@@ -136,7 +147,7 @@ def parse_game(data: dict, season: int, game: dict, players: dict, teams: dict,
             raise _validation_error('stat_keys','Duplicate box-score stat keys')
         count=0
         for entry in group['athletes']:
-            if entry.get('didNotPlay') is True:
+            if entry.get('didNotPlay') is True or _unflagged_non_participant(group['keys'],entry):
                 continue
             mapping=players.get(str(entry['athlete']['id']))
             if not mapping and names is not None:
