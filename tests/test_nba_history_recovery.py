@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 import requests
+from psycopg.errors import QueryCanceled
+from sqlalchemy.exc import OperationalError
 
 from sportsbet.ingestion import nba_espn
 from sportsbet.ingestion import nba_history_recovery as recovery
@@ -527,7 +529,14 @@ def test_cli_rejects_invalid_arguments_without_echoing_input_or_importing_databa
     assert str(raised.value) == 'NBA history recovery failed (ValueError)'
     assert raised.value.__suppress_context__ is True
     captured = capsys.readouterr()
-    assert captured.out == captured.err == ''
+    assert captured.out == ''
+    assert json.loads(captured.err) == {
+        'schema_version': 1, 'diagnostic_kind': 'operation_failure',
+        'operation': 'nba_history_recovery',
+        'stage': 'arguments' if invalid_argument == 'invalid_before' else 'scope',
+        'error_type': 'ValueError',
+    }
+    assert marker not in captured.err
     assert marker not in str(raised.value)
     assert 'Traceback' not in str(raised.value)
     assert database_imports == []
@@ -596,3 +605,131 @@ def test_oversized_saved_package_is_rejected_from_stat_before_reading_it(
     with pytest.raises(ValueError):
         recovery.recover_history(engine, **args)
     assert calls == [] and engine.events == []
+
+
+def private_database_failure():
+    error = OperationalError('SELECT PRIVATE_SQL', {'token': 'PRIVATE_PARAMETER'},
+                             QueryCanceled('postgres://PRIVATE_CREDENTIAL/source?PRIVATE_BODY'))
+    error.add_note('PRIVATE_NOTE')
+    return error
+
+
+def assert_safe_recovery_failure(captured, stage):
+    assert captured.out == ''
+    assert json.loads(captured.err) == {
+        'schema_version': 1, 'diagnostic_kind': 'operation_failure',
+        'operation': 'nba_history_recovery', 'stage': stage,
+        'error_type': 'OperationalError', 'sqlstate': '57014',
+    }
+    assert 'PRIVATE_' not in captured.err and 'Traceback' not in captured.err
+
+
+@pytest.mark.parametrize('phase', ['history_read', 'transaction_open', 'transaction_settings',
+                                  'history_lock', 'membership_recheck', 'history_write',
+                                  'closure_check', 'commit'])
+def test_database_failure_reports_exact_phase_without_retries_or_private_text(
+        tmp_path, monkeypatch, source_bodies, capsys, phase):
+    failure = private_database_failure()
+
+    class FailingEngine(RecordingEngine):
+        coverage_reads = 0
+
+        @contextmanager
+        def connect(self):
+            if phase == 'history_read':
+                raise failure
+            with super().connect() as conn:
+                yield conn
+
+        @contextmanager
+        def begin(self):
+            if phase == 'transaction_open':
+                raise failure
+            with super().begin() as conn:
+                yield conn
+            if phase == 'commit':
+                # A lost acknowledgement can surface after storage committed.
+                raise failure
+
+        def exec_driver_sql(self, sql, *args, **kwargs):
+            if (phase == 'transaction_settings' and sql.startswith('SET LOCAL')
+                    or phase == 'history_lock' and sql.startswith('LOCK TABLE')):
+                raise failure
+            return super().exec_driver_sql(sql, *args, **kwargs)
+
+        def execute(self, statement, parameters=None):
+            sql = str(statement)
+            if 'GROUP BY game_id' in sql:
+                self.coverage_reads += 1
+                if (phase == 'membership_recheck' and self.coverage_reads == 2
+                        or phase == 'closure_check' and self.coverage_reads == 3):
+                    raise failure
+            if phase == 'history_write' and sql.startswith('INSERT INTO nba_player_gamelogs'):
+                raise failure
+            return super().execute(statement, parameters)
+
+    calls = install_sources(monkeypatch, source_bodies)
+    saved = saved_bundle(tmp_path, source_bodies)
+    engine = FailingEngine()
+    with pytest.raises(OperationalError) as raised:
+        recovery.recover_history(engine, **arguments(
+            tmp_path, source_bodies, saved_sources=saved, offline=True, apply=True))
+    assert raised.value is failure
+    assert_safe_recovery_failure(capsys.readouterr(), phase)
+    assert calls == [] and engine.begin_count <= 1
+    if phase == 'commit':
+        assert engine.commits == 1 and len(engine.stat_rows) == 10
+    else:
+        assert engine.commits == 0
+
+
+def test_postcommit_source_cleanup_failure_cannot_return_a_success_report(
+        tmp_path, monkeypatch, source_bodies, capsys):
+    failure = private_database_failure()
+    closed = []
+    original_close = recovery._Sources.close
+
+    def fail_close(sources):
+        closed.append(True)
+        original_close(sources)
+        raise failure
+
+    monkeypatch.setattr(recovery._Sources, 'close', fail_close)
+    calls = install_sources(monkeypatch, source_bodies)
+    saved = saved_bundle(tmp_path, source_bodies)
+    engine = RecordingEngine()
+    with pytest.raises(OperationalError) as raised:
+        recovery.recover_history(engine, **arguments(
+            tmp_path, source_bodies, saved_sources=saved, offline=True, apply=True))
+    assert raised.value is failure
+    assert closed == [True] and calls == []
+    assert engine.commits == 1 and len(engine.stat_rows) == 10
+    assert_safe_recovery_failure(capsys.readouterr(), 'source_close')
+
+
+def test_cli_postcommit_engine_cleanup_keeps_original_result_and_fails_safely(
+        tmp_path, monkeypatch, source_bodies, capsys):
+    failure = private_database_failure()
+    engine = RecordingEngine()
+    engine.dispose = MagicMock(side_effect=failure)
+    monkeypatch.setitem(sys.modules, 'sportsbet.db.connection',
+                        SimpleNamespace(get_sync_engine=lambda: engine))
+    saved = saved_bundle(tmp_path, source_bodies)
+    args = arguments(tmp_path, source_bodies, saved_sources=saved, offline=True, apply=True)
+    monkeypatch.setattr(sys, 'argv', ['nba-history-recovery', '--season', str(SEASON),
+        '--before', BEFORE.isoformat(), '--schedule-sha256', args['schedule_sha256'],
+        '--missing-game-ids-sha256', args['missing_game_ids_sha256'], '--max-games', '1',
+        '--saved-sources', str(saved), '--saved-sources-sha256', args['saved_sources_sha256'],
+        '--offline', '--apply'])
+    calls = install_sources(monkeypatch, source_bodies)
+    with pytest.raises(SystemExit) as raised:
+        recovery.main()
+    assert str(raised.value) == 'NBA history recovery cleanup failed (OperationalError)'
+    assert raised.value.__suppress_context__ is True
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report['applied'] is True and report['rows'] == 10
+    assert engine.commits == 1 and calls == []
+    engine.dispose.assert_called_once_with()
+    assert_safe_recovery_failure(SimpleNamespace(out='', err=captured.err), 'engine_close')
+    assert 'PRIVATE_' not in captured.out + str(raised.value)

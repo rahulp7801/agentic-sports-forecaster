@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import text
 
+from sportsbet.diagnostics import emit_failure, failure_stage
 from sportsbet.ingestion import nba_espn
 from sportsbet.ingestion.archive import write_archive
 
@@ -248,15 +249,19 @@ def recover_history(engine, *, season: int, before: date, schedule_sha256: str,
     membership, not merely a count. A saved-source hash validates its bytes, not
     provider origin; newly inserted rows always receive recovery-time observation.
     """
-    _validate_scope(season, before, schedule_sha256, missing_game_ids_sha256, max_games)
-    if type(apply) is not bool:
-        raise ValueError('Invalid NBA recovery mode')
-    _validate_saved_mode(saved_sources, saved_sources_sha256, offline)
-    if apply and engine.dialect.name != 'postgresql':
-        raise ValueError('NBA recovery apply requires PostgreSQL transaction guards')
-    sources = _Sources(season, max_games, saved_sources, saved_sources_sha256, offline)
+    with failure_stage('nba_history_recovery', 'scope'):
+        _validate_scope(season, before, schedule_sha256, missing_game_ids_sha256, max_games)
+        if type(apply) is not bool:
+            raise ValueError('Invalid NBA recovery mode')
+        _validate_saved_mode(saved_sources, saved_sources_sha256, offline)
+        if apply and engine.dialect.name != 'postgresql':
+            raise ValueError('NBA recovery apply requires PostgreSQL transaction guards')
+    with failure_stage('nba_history_recovery', 'source_setup'):
+        sources = _Sources(season, max_games, saved_sources, saved_sources_sha256, offline)
+    stage = 'source_assets'
     try:
         assets = {kind: sources.get(url) for kind, url in sources.urls.items()}
+        stage = 'crosswalks'
         if assets['schedule']['sha256'] != schedule_sha256:
             raise ValueError('NBA recovery schedule commitment changed')
         tables = {kind: list(csv.DictReader(io.StringIO(source['body'])))
@@ -269,10 +274,12 @@ def recover_history(engine, *, season: int, before: date, schedule_sha256: str,
         teams = nba_espn.index_rows(tables['team'], 'espn_team_id',
                                    ('nba_team_id', 'nba_team_abbreviation'), 'exact_name', season + 1,
                                    crosswalk_kind='team', crosswalk_asset_sha256=assets['team']['sha256'])
+        stage = 'history_read'
         with engine.connect() as conn:
             known = _known_games(conn, season)
             identities = conn.execute(text("SELECT DISTINCT player_id,player_name FROM nba_player_gamelogs "
                                            "WHERE source_provider='nba' AND player_name IS NOT NULL")).all()
+        stage = 'membership'
         missing = _missing_games(tables['schedule'], games, known, season, before)
         if len(missing) > max_games or game_ids_sha256(missing) != missing_game_ids_sha256:
             raise ValueError('NBA recovery missing membership or game cap changed')
@@ -284,6 +291,7 @@ def recover_history(engine, *, season: int, before: date, schedule_sha256: str,
                       captured_at=datetime.now(timezone.utc).isoformat())
         if not apply:
             return report | {'archive': None}
+        stage = 'summaries'
         names = nba_espn.official_names(identities)
         rows = []
         for identity, game in sorted(missing.items()):
@@ -295,11 +303,13 @@ def recover_history(engine, *, season: int, before: date, schedule_sha256: str,
             if not parsed or {row['game_id'] for row in parsed} != {identity}:
                 raise ValueError('Incomplete NBA recovery summary membership')
             rows.extend(parsed)
+        stage = 'batch'
         if {row['game_id'] for row in rows} != set(missing):
             raise ValueError('Incomplete NBA recovery batch membership')
         report = report | dict(status='validated', rows=len(rows),
                                source_requests=sources.requests, source_count=len(sources.used),
                                captured_at=datetime.now(timezone.utc).isoformat())
+        stage = 'archive'
         if saved_sources is not None:
             archive = Path(saved_sources)
             package_sha256 = saved_sources_sha256
@@ -308,21 +318,33 @@ def recover_history(engine, *, season: int, before: date, schedule_sha256: str,
                                          missing_game_ids=sorted(missing), sources=list(sources.used.values())),
                                     directory=archive_directory)
             package_sha256 = hashlib.sha256(_package_bytes(archive)).hexdigest()
+        stage = 'transaction_open'
         with engine.begin() as conn:
+            stage = 'transaction_settings'
             conn.exec_driver_sql('SET LOCAL statement_timeout=60000')
             conn.exec_driver_sql('SET LOCAL lock_timeout=5000')
             conn.exec_driver_sql('SET LOCAL idle_in_transaction_session_timeout=60000')
+            stage = 'history_lock'
             conn.exec_driver_sql('LOCK TABLE nba_player_gamelogs IN SHARE ROW EXCLUSIVE MODE')
+            stage = 'membership_recheck'
             current = _missing_games(tables['schedule'], games, _known_games(conn, season), season, before)
             if set(current) != set(missing):
                 raise ValueError('NBA history changed during recovery; replan required')
+            stage = 'history_write'
             nba_espn.store_rows(_TransactionEngine(conn), rows)
+            stage = 'closure_check'
             if _missing_games(tables['schedule'], games, _known_games(conn, season), season, before):
                 raise ValueError('NBA recovery left incomplete history; transaction must roll back')
+            stage = 'commit'
+        stage = 'result'
         report = report | dict(status='applied', applied=True)
         return report | {'archive': str(archive), 'source_package_sha256': package_sha256}
+    except Exception as exc:
+        emit_failure(exc, operation='nba_history_recovery', stage=stage)
+        raise
     finally:
-        sources.close()
+        with failure_stage('nba_history_recovery', 'source_close'):
+            sources.close()
 
 
 class _Parser(argparse.ArgumentParser):
@@ -344,21 +366,30 @@ def main():
     parser.add_argument('--offline', action='store_true', help='Require every source in the local package')
     parser.add_argument('--apply', action='store_true', help='Commit the fully validated plan atomically')
     engine = None
+    stage = 'arguments'
     try:
         args = parser.parse_args()
+        stage = 'scope'
         _validate_scope(args.season, args.before, args.schedule_sha256,
                         args.missing_game_ids_sha256, args.max_games)
         _validate_saved_mode(args.saved_sources, args.saved_sources_sha256, args.offline)
+        stage = 'engine'
         from sportsbet.db.connection import get_sync_engine
         engine = get_sync_engine()
-        print(json.dumps(recover_history(engine, **vars(args)), sort_keys=True))
+        stage = None  # The recovery operation emits its own exact phase before re-raising.
+        report = recover_history(engine, **vars(args))
+        stage = 'output'
+        print(json.dumps(report, sort_keys=True))
     except Exception as exc:
+        if stage is not None:
+            emit_failure(exc, operation='nba_history_recovery', stage=stage)
         raise SystemExit(f'NBA history recovery failed ({type(exc).__name__})') from None
     finally:
         if engine is not None:
             try:
                 engine.dispose()
             except Exception as exc:
+                emit_failure(exc, operation='nba_history_recovery', stage='engine_close')
                 raise SystemExit(f'NBA history recovery cleanup failed ({type(exc).__name__})') from None
 
 

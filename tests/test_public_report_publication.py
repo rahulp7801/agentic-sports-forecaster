@@ -325,3 +325,59 @@ def test_failed_component_still_has_no_fabricated_capture(tmp_path):
     assert receipt_verifier.receipt_entries(report) == [
         ('markets:nfl', MARKET_CLOCKS['nfl']), ('schedule:nfl', SCHEDULE_CLOCK),
         ('schedule:nba', SCHEDULE_CLOCK)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failed_marker', ['start', 'result'])
+async def test_refresh_marker_failure_isolated_by_sport_retains_degraded_original_report(
+        pipeline, monkeypatch, tmp_path, capsys, failed_marker):
+    from sportsbet import refresh as module
+
+    failure = publication_error()
+    provider = Mock(return_value={'provider': 'synthetic_history'})
+    publications = []
+
+    def publish_refresh(key, payload):
+        publications.append((key, deepcopy(payload)))
+        if (key == 'refresh:nfl'
+                and payload['status'] == ('running' if failed_marker == 'start' else 'complete')):
+            raise failure
+        pipeline.snapshots[key] = deepcopy(payload)
+
+    monkeypatch.setattr(module, 'datetime', daily.datetime)
+    monkeypatch.setattr(module, 'refresh', provider)
+    monkeypatch.setattr(module, 'publish_snapshot', publish_refresh)
+    refresh_calls = Mock(wraps=module.refresh_history)
+    monkeypatch.setattr(daily, 'refresh_history', refresh_calls)
+    report = await daily.run(['nfl', 'nba'], 'public_daily', 20)
+
+    assert [call.args[0] for call in refresh_calls.call_args_list] == ['nfl', 'nba']
+    assert [call.args[0] for call in provider.call_args_list] == (
+        ['nba'] if failed_marker == 'start' else ['nfl', 'nba'])
+    assert [payload['status'] for key, payload in publications if key == 'refresh:nfl'] == (
+        ['running'] if failed_marker == 'start' else ['running', 'complete'])
+    assert report['histories']['nfl'] == dict(status='failed', error_type='OperationalError', sqlstate='57014')
+    assert report['histories']['nba']['status'] == 'complete'
+    assert report['histories']['nba']['finished_at'] == NOW.isoformat()
+    assert report['settlements']['nfl'] == dict(status='blocked', reason='history_refresh_unavailable')
+    assert report['settlements']['nba']['status'] == 'complete'
+    assert [call.args[1] for call in daily.settle_final_props.call_args_list] == ['nba']
+    assert report['status'] == 'degraded' and report['execution_ready'] is False
+    assert report == pipeline.snapshots['pipeline:public_daily']
+    assert all(report['markets'][sport]['captured_at'] == clock for sport, clock in MARKET_CLOCKS.items())
+    assert all(report['schedules'][sport]['captured_at'] == SCHEDULE_CLOCK for sport in MARKET_CLOCKS)
+    assert daily.watch.await_count == 2
+    output = tmp_path / 'report.json'
+    daily._write_report(str(output), report)
+    assert validate(output, mode='public_daily') == {'validated_public_report_receipts': 4}
+    assert receipt_verifier.verify_captures(report, pipeline.snapshots.get) == 4
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    assert [json.loads(line) for line in captured.err.splitlines()] == [
+        dict(schema_version=1, diagnostic_kind='operation_failure', operation='history_refresh',
+             stage='refresh_' + failed_marker + '_publish', error_type='OperationalError', sqlstate='57014'),
+        dict(schema_version=1, diagnostic_kind='operation_failure', operation='daily',
+             stage='histories', error_type='OperationalError', sqlstate='57014'),
+    ]
+    assert 'PRIVATE_' not in json.dumps(report) + captured.err + output.read_text()
+    assert failure.__notes__ == ['PRIVATE_NOTE']

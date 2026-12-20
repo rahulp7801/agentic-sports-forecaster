@@ -77,13 +77,15 @@ def refresh_history(sport: str, today: date, backfill: bool = False) -> dict:
     """Both manual and daily refreshes publish the same success/failure contract."""
     if sport not in ('nba','nfl','cfb'):
         raise ValueError('Unsupported sport')
-    publish_snapshot('refresh:'+sport,dict(status='running',started_at=datetime.now(timezone.utc).isoformat()))
+    with failure_stage('history_refresh','refresh_start_publish'):
+        publish_snapshot('refresh:'+sport,dict(status='running',started_at=datetime.now(timezone.utc).isoformat()))
     try:
         coverage=refresh(sport,today,backfill)
         result=dict(status='complete',finished_at=datetime.now(timezone.utc).isoformat(),coverage=coverage)
     except Exception as exc:
         result=dict(status='failed',finished_at=datetime.now(timezone.utc).isoformat(),**error_fields(exc))
-    publish_snapshot('refresh:'+sport,result)
+    with failure_stage('history_refresh','refresh_result_publish'):
+        publish_snapshot('refresh:'+sport,result)
     return result
 
 
