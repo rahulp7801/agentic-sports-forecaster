@@ -69,3 +69,18 @@ def test_broken_diagnostic_stream_or_error_attribute_never_replaces_failure(monk
                 with failure_stage('daily','report'):
                     raise error
             assert raised.value is error
+
+
+def test_recovery_scope_accepts_only_fixed_stages_and_redacts_wrapped_cancellation():
+    from psycopg.errors import QueryCanceled
+    error = OperationalError('PRIVATE_SQL', {'secret': 'PRIVATE_PARAMETER'},
+                             QueryCanceled('postgres://PRIVATE_CREDENTIAL'))
+    for stage in ('history_read', 'history_write', 'commit', 'source_close', 'engine_close'):
+        assert failure_record(error, operation='nba_history_recovery', stage=stage) == {
+            'schema_version': 1, 'diagnostic_kind': 'operation_failure',
+            'operation': 'nba_history_recovery', 'stage': stage,
+            'error_type': 'OperationalError', 'sqlstate': '57014',
+        }
+    for stage in ('history_read:PRIVATE_ID', 'commit\nPRIVATE_SQL', '', None):
+        with pytest.raises(ValueError, match='^Invalid failure diagnostic scope$'):
+            failure_record(error, operation='nba_history_recovery', stage=stage)
