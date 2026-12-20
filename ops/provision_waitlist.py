@@ -30,7 +30,7 @@ TEAM = "team_IWsRUaGJj5J56jLXwFs3Wzy7"
 ROLE = "sportsbet_waitlist_writer"
 KEY = "WAITLIST_DATABASE_URL"
 MARKER = "sportsbet-waitlist-writer-v1:"
-HEAD = "0048_nba_participation_versions"
+HEAD = "0049_nba_participation_lock"
 
 
 class ProvisionError(RuntimeError):

@@ -128,6 +128,19 @@ def test_minutes_only_correction_preserves_earlier_comparison_and_first_retry_re
     assert split(db,subject,candidate,first)==original
 
 
+def test_large_batches_hold_one_lock_instead_of_exhausting_the_lock_table(db):
+    """Per-row locks made production fail near 8,000 rows (SQLSTATE 53200)."""
+    rows,_,_,_=fixture_rows();write(db,rows)
+    held=sa.text("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=20261009 "
+        'AND pid=pg_backend_pid()')
+    assert len(rows)>1 and db.execute(held).scalar_one()==1
+    migration=runpy.run_path('alembic/versions/0049_nba_participation_lock.py')
+    with Operations.context(MigrationContext.configure(db)):migration['downgrade']()
+    later=[r|dict(minutes=1,source_observed_at=r['source_observed_at']+timedelta(seconds=1)) for r in rows]
+    write(db,later)
+    assert db.execute(held).scalar_one()==1+len(rows)
+
+
 def test_missing_legacy_minutes_proof_is_withheld_and_partial_proof_is_unknown(db):
     rows,subject,participant,candidate=fixture_rows()
     pd.DataFrame(rows).to_sql('nba_player_gamelogs',db,if_exists='append',index=False)
