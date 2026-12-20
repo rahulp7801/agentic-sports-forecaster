@@ -396,6 +396,11 @@ def test_streamed_source_byte_limit_stops_before_database_access(tmp_path, monke
     assert not list((tmp_path / 'archives').glob('*.json'))
 
 
+def test_total_byte_limit_admits_the_maximum_reviewed_game_count():
+    # Measured 2026-12-20: 410 real summaries were 180.2 MiB; the package adds 14%.
+    assert recovery.MAX_GAMES * (180.3 / 410) * 1.14 * 1024 * 1024 < recovery.MAX_TOTAL_BYTES
+
+
 def test_total_source_byte_limit_is_enforced_between_crosswalks(tmp_path, monkeypatch, source_bodies):
     calls = install_sources(monkeypatch, source_bodies)
     cap = sum(len(source_bodies[url].encode()) for url in CROSSWALK_URLS[:2]) - 1
