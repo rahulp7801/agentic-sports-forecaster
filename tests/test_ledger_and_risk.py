@@ -4,6 +4,7 @@ from decimal import Decimal
 import hashlib
 import json
 import pytest
+from sportsbet.cfb_public_settlement import Ledger as CfbLedger
 from sportsbet.ledger import Ledger
 from sportsbet.live_settlement_ledger import Ledger as LiveLedger
 from sportsbet.graph.models import EVSignal, PropResult
@@ -192,7 +193,7 @@ def test_settlement_batches_large_cohort_atomically(tmp_path):
     assert all(row['outcome'] is True for row in ledger.predictions())
 
 
-@pytest.mark.parametrize('kind', [Ledger, LiveLedger])
+@pytest.mark.parametrize('kind', [CfbLedger, LiveLedger])
 def test_shared_records_reads_the_table_once_with_identical_results(tmp_path, monkeypatch, kind):
     ledger = kind(tmp_path / 'shared.sqlite')
     now = datetime.now(timezone.utc)
@@ -202,10 +203,10 @@ def test_shared_records_reads_the_table_once_with_identical_results(tmp_path, mo
     ledger.record_many('first', [base | {'player': player} for player in 'CAB'])
     expected = (ledger.report(), ledger.report(True), ledger.predictions())
 
-    original = ledger._prediction_records
+    original = Ledger._prediction_records
     reads = []
-    monkeypatch.setattr(ledger, '_prediction_records',
-                        lambda **kwargs: reads.append(kwargs) or original(**kwargs))
+    monkeypatch.setattr(Ledger, '_prediction_records',
+                        lambda self, **kwargs: reads.append(kwargs) or original(self, **kwargs))
     with ledger.shared_records():
         assert reads == []  # Loading belongs to the first use, inside its diagnostic stage.
         assert (ledger.report(), ledger.report(True), ledger.predictions()) == expected
@@ -216,7 +217,7 @@ def test_shared_records_reads_the_table_once_with_identical_results(tmp_path, mo
 
 
 def test_shared_records_are_dropped_after_a_failure(tmp_path):
-    ledger = Ledger(tmp_path / 'failed.sqlite')
+    ledger = LiveLedger(tmp_path / 'failed.sqlite')
     with pytest.raises(RuntimeError, match='publication failed'):
         with ledger.shared_records():
             assert ledger.predictions() == []

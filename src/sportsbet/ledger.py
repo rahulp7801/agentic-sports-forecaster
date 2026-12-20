@@ -234,7 +234,6 @@ def utc_timestamp(value: str) -> datetime:
 
 
 class Ledger:
-    _sharing, _shared = False, None
     def __init__(self, path: str | Path = DEFAULT_PATH, database_url: str | None = None):
         self.database_url = database_url or (settings.analytics_database_url if Path(path) == DEFAULT_PATH else None)
         if self.database_url:
@@ -494,28 +493,8 @@ class Ledger:
         with self.connect() as db:
             return db.execute(query + (' ORDER BY id' if ordered else '')).fetchall()
 
-    @contextmanager
-    def shared_records(self):
-        """Serve every report and prediction list in the block from one full read.
-
-        The table is tens of megabytes, so jobs must not reread it per report. The
-        first use loads it; writes made inside the block stay invisible until it ends.
-        """
-        self._sharing = True
-        try:
-            yield
-        finally:
-            self._sharing, self._shared = False, None
-
-    def _records(self, *, ordered: bool = False):
-        if not self._sharing:
-            return self._prediction_records(ordered=ordered)
-        if self._shared is None:
-            self._shared = self._prediction_records(ordered=True)
-        return self._shared
-
     def predictions(self) -> list[dict]:
-        rows = self._records(ordered=True)
+        rows = self._prediction_records(ordered=True)
         result=[]
         for key,payload,outcome,source,ref,observed,actual,proof in rows:
             decoded=json_object(payload)
@@ -543,7 +522,7 @@ class Ledger:
         if sport is not None and sport not in STAT_COLUMNS:
             raise ValueError('Evaluation sport is invalid')
         cutoff = utc_timestamp(captured_after) if captured_after is not None else None
-        records = self._records()
+        records = self._prediction_records()
         signals = []
         excluded = 0
         duplicate = 0

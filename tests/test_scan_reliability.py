@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from sportsbet import scan
-from sportsbet.ledger import Ledger
+from sportsbet.live_settlement_ledger import Ledger
 from sportsbet.provider_cache import CachedResponse
 
 

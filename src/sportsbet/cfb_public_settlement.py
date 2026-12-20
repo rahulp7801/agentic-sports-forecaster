@@ -8,13 +8,18 @@ import json
 
 from sportsbet.dashboard import publish_snapshot
 from sportsbet.diagnostics import failure_stage
-from sportsbet.ledger import Ledger
+from sportsbet.ledger import Ledger as BaseLedger
+from sportsbet.live_settlement_ledger import SharedRecords
 from sportsbet.model_contract import model_version_for
 from sportsbet.picks import build_pick_board
 from sportsbet.quant.history_shadow_audit import publish_history_shadow
 from sportsbet.refresh import refresh_history
 from sportsbet.schedules import collect as collect_schedule
 from sportsbet.settlement import pending_schedule_offsets, settle_final_props
+
+
+class Ledger(SharedRecords, BaseLedger):
+    """The unchanged CFB ledger with one shared read per phase."""
 
 
 def run(now: datetime | None = None) -> dict:
