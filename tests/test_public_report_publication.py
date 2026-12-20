@@ -1,4 +1,5 @@
 """Offline report retention must not attest an unconfirmed summary publication."""
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -92,6 +93,8 @@ def pipeline(monkeypatch):
                 for sport in sports}
 
     class Ledger:
+        shared_records = staticmethod(nullcontext)
+
         def report(self, *args, **kwargs):
             return {'status': 'complete'}
 

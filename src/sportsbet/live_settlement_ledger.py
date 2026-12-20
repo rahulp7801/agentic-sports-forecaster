@@ -6,6 +6,7 @@ exact NBA identity v3/v4 settlements into separately identified live reports.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -87,7 +88,37 @@ def verified_settlement_evidence(payload: dict, outcome, source, source_ref,
         return False
 
 
-class Ledger(ReleaseLedger):
+class SharedRecords:
+    """Opt-in single table read for jobs that build many reports.
+
+    This wraps the base ledger instead of changing it: pre-registered evaluators
+    pin the hash of ledger.py.
+    """
+
+    _sharing, _shared = False, None
+
+    @contextmanager
+    def shared_records(self):
+        """Serve every report and prediction list in the block from one full read.
+
+        The table is tens of megabytes, so jobs must not reread it per report. The
+        first use loads it; writes made inside the block stay invisible until it ends.
+        """
+        self._sharing = True
+        try:
+            yield
+        finally:
+            self._sharing, self._shared = False, None
+
+    def _prediction_records(self, *, ordered: bool = False):
+        if not self._sharing:
+            return super()._prediction_records(ordered=ordered)
+        if self._shared is None:
+            self._shared = super()._prediction_records(ordered=True)
+        return self._shared
+
+
+class Ledger(SharedRecords, ReleaseLedger):
     """Current runtime ledger; record/budget/source-time admission stays inherited."""
 
     settlement_evidence_protocol=VERSION

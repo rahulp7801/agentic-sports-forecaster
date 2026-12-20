@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
@@ -73,6 +74,7 @@ def schedule_source(monkeypatch):
         'status':'complete','captured_at':datetime.now(timezone.utc).isoformat(),'games':[]}))
     monkeypatch.setattr(daily,'load_snapshot',lambda key:None)
     class Audit:
+        shared_records=staticmethod(nullcontext)
         def report(self,recommendations_only=False,model_version=None,sport=None):
             return {'cohort':'recommendations' if recommendations_only else 'all_predictions',
                 'model_version':model_version,'sport':sport or 'all'}

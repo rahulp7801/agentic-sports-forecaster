@@ -8,13 +8,18 @@ import json
 
 from sportsbet.dashboard import publish_snapshot
 from sportsbet.diagnostics import failure_stage
-from sportsbet.ledger import Ledger
+from sportsbet.ledger import Ledger as BaseLedger
+from sportsbet.live_settlement_ledger import SharedRecords
 from sportsbet.model_contract import model_version_for
 from sportsbet.picks import build_pick_board
 from sportsbet.quant.history_shadow_audit import publish_history_shadow
 from sportsbet.refresh import refresh_history
 from sportsbet.schedules import collect as collect_schedule
 from sportsbet.settlement import pending_schedule_offsets, settle_final_props
+
+
+class Ledger(SharedRecords, BaseLedger):
+    """The unchanged CFB ledger with one shared read per phase."""
 
 
 def run(now: datetime | None = None) -> dict:
@@ -35,21 +40,23 @@ def run(now: datetime | None = None) -> dict:
         ledger = Ledger()
     # Match the normal daily catch-up window and retry bounded older pending
     # dates. This fetches only ESPN schedules, never a sportsbook quote.
-    with failure_stage('cfb_settlement', 'pending_offsets'):
-        extra = pending_schedule_offsets(ledger, 'cfb', now)
-    offsets = tuple(sorted(set(range(-7, 2)) | set(extra)))
-    with failure_stage('cfb_settlement', 'schedules'):
-        schedule = asyncio.run(collect_schedule('cfb', now, offsets=offsets))
-    with failure_stage('cfb_settlement', 'settlement'):
-        settlement = settle_final_props(ledger, 'cfb', schedule)
-    with failure_stage('cfb_settlement', 'predictions'):
-        predictions = ledger.predictions()
+    with ledger.shared_records():
+        with failure_stage('cfb_settlement', 'pending_offsets'):
+            extra = pending_schedule_offsets(ledger, 'cfb', now)
+        offsets = tuple(sorted(set(range(-7, 2)) | set(extra)))
+        with failure_stage('cfb_settlement', 'schedules'):
+            schedule = asyncio.run(collect_schedule('cfb', now, offsets=offsets))
+        with failure_stage('cfb_settlement', 'settlement'):
+            settlement = settle_final_props(ledger, 'cfb', schedule)
     version = model_version_for('cfb')
-    with failure_stage('cfb_settlement', 'publications'):
-        publish_snapshot('metrics:all:cfb', ledger.report(model_version=version, sport='cfb'))
-        publish_snapshot('metrics:recommendations:cfb', ledger.report(True, model_version=version, sport='cfb'))
-        publish_snapshot('picks:cfb', build_pick_board(predictions, 'cfb'))
-        publish_history_shadow(predictions, 'cfb', publish_snapshot)
+    with ledger.shared_records():
+        with failure_stage('cfb_settlement', 'predictions'):
+            predictions = ledger.predictions()
+        with failure_stage('cfb_settlement', 'publications'):
+            publish_snapshot('metrics:all:cfb', ledger.report(model_version=version, sport='cfb'))
+            publish_snapshot('metrics:recommendations:cfb', ledger.report(True, model_version=version, sport='cfb'))
+            publish_snapshot('picks:cfb', build_pick_board(predictions, 'cfb'))
+            publish_history_shadow(predictions, 'cfb', publish_snapshot)
     # The generic settlement runner can finish successfully while final-game
     # forecasts remain ungraded because its free stat asset is still stale.
     # Surface that source lag without treating nonfinal scheduled games as errors.

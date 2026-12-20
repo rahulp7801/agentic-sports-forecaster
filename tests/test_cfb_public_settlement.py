@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -21,6 +22,7 @@ def test_free_cfb_settlement_refreshes_exact_final_sources_and_publishes(
     events = []
     monkeypatch.setattr(worker, 'refresh_history', lambda sport, day: events.append(('refresh', sport, day)) or {'status': 'complete'})
     class Ledger:
+        shared_records = staticmethod(nullcontext)
         def predictions(self):
             return [{'prediction_id': 'recorded'}]
         def report(self, *args, **kwargs):
@@ -87,6 +89,7 @@ def test_cfb_failure_diagnostic_identifies_stage_without_changing_exception(monk
     def fail(*args,**kwargs):
         raise failure
     class Ledger:
+        shared_records = staticmethod(nullcontext)
         def predictions(self):
             if stage=='predictions':fail()
             return []

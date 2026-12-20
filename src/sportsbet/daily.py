@@ -349,27 +349,30 @@ def create_daily_graph():
             return {'settlements':{sport:dict(status='failed',**error_fields(exc))
                 for sport in state['sports']}}
         results={}
-        for sport in state['sports']:
-            if state['histories'][sport]['status']!='complete':
-                results[sport]={'status':'blocked','reason':'history_refresh_unavailable'}
-                continue
-            try:
-                results[sport]=await asyncio.to_thread(
-                    settle_final_props,ledger,sport,state['schedule_evidence'][sport])
-            except Exception as exc:
-                emit_failure(exc,operation='daily_settlement',stage='settlement')
-                results[sport]=dict(status='failed',**error_fields(exc))
-        try:
-            publish_snapshot('metrics:all',ledger.report(model_version=MODEL_VERSION))
-            publish_snapshot('metrics:recommendations',ledger.report(True,model_version=MODEL_VERSION))
-            prediction_rows=ledger.predictions()
+        # Each sport settles only its own rows, so one read serves them all.
+        with ledger.shared_records():
             for sport in state['sports']:
-                publish_snapshot(f'metrics:all:{sport}',ledger.report(model_version=model_version_for(sport),sport=sport))
-                publish_snapshot(f'metrics:recommendations:{sport}',
-                    ledger.report(True,model_version=model_version_for(sport),sport=sport))
-                publish_snapshot(f'picks:{sport}',build_pick_board(prediction_rows,sport))
-                from sportsbet.quant.history_shadow_audit import publish_history_shadow
-                publish_history_shadow(prediction_rows,sport,publish_snapshot)
+                if state['histories'][sport]['status']!='complete':
+                    results[sport]={'status':'blocked','reason':'history_refresh_unavailable'}
+                    continue
+                try:
+                    results[sport]=await asyncio.to_thread(
+                        settle_final_props,ledger,sport,state['schedule_evidence'][sport])
+                except Exception as exc:
+                    emit_failure(exc,operation='daily_settlement',stage='settlement')
+                    results[sport]=dict(status='failed',**error_fields(exc))
+        try:
+            with ledger.shared_records():
+                publish_snapshot('metrics:all',ledger.report(model_version=MODEL_VERSION))
+                publish_snapshot('metrics:recommendations',ledger.report(True,model_version=MODEL_VERSION))
+                prediction_rows=ledger.predictions()
+                for sport in state['sports']:
+                    publish_snapshot(f'metrics:all:{sport}',ledger.report(model_version=model_version_for(sport),sport=sport))
+                    publish_snapshot(f'metrics:recommendations:{sport}',
+                        ledger.report(True,model_version=model_version_for(sport),sport=sport))
+                    publish_snapshot(f'picks:{sport}',build_pick_board(prediction_rows,sport))
+                    from sportsbet.quant.history_shadow_audit import publish_history_shadow
+                    publish_history_shadow(prediction_rows,sport,publish_snapshot)
         except Exception as exc:
             emit_failure(exc,operation='daily_settlement',stage='publication')
             for result in results.values():
