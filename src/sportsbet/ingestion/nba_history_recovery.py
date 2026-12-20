@@ -29,7 +29,8 @@ from sportsbet.ingestion.archive import write_archive
 
 MAX_GAMES = 500
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
-MAX_TOTAL_BYTES = 128 * 1024 * 1024
+# 500 summaries at ~0.45 MiB each, plus ~14% JSON escaping in the saved package.
+MAX_TOTAL_BYTES = 320 * 1024 * 1024
 MAX_ELAPSED_SECONDS = 1200
 ARCHIVE_DIRECTORY = Path('.local/nba-history-recovery')
 _HASH = re.compile(r'[a-f0-9]{64}')
