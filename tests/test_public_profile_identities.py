@@ -1,4 +1,5 @@
 """Synthetic public identity receipts; no provider or database operations."""
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
@@ -334,6 +335,7 @@ async def test_reused_six_minute_market_does_not_recollect_or_refresh_stale_publ
         async def close(self): pass
     async def create_pool(): return Pool()
     class Audit:
+        shared_records=staticmethod(nullcontext)
         def report(self,*args,**kwargs): return {}
         def predictions(self): return []
     async def collect(sport,clock,**kwargs):

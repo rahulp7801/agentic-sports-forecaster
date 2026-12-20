@@ -186,7 +186,7 @@ class Ledger(ReleaseLedger):
         if sport is not None and sport not in STAT_COLUMNS:
             raise ValueError('Evaluation sport is invalid')
         cutoff = utc_timestamp(captured_after) if captured_after is not None else None
-        records = self._prediction_records()
+        records = self._records()
         signals = []
         excluded = 0
         duplicate = 0

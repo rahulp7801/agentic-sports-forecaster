@@ -969,21 +969,22 @@ async def run(sports: list[str], daily_credit_limit: int, event_ids: frozenset[s
                             for row in comparisons if 'exchange_fee_scenarios' in row)),
                     comparisons=comparisons,execution_ready=False))
         operation='metrics_publication'
-        publish_snapshot('metrics:all',ledger.report(model_version=MODEL_VERSION))
-        publish_snapshot('metrics:recommendations',ledger.report(True,model_version=MODEL_VERSION))
-        prediction_rows=ledger.predictions()
-        for sport in sports:
-            publish_snapshot(f'metrics:all:{sport}',ledger.report(model_version=model_version_for(sport),sport=sport))
-            publish_snapshot(f'metrics:recommendations:{sport}',
-                ledger.report(True,model_version=model_version_for(sport),sport=sport))
-            publish_snapshot(f'picks:{sport}',build_pick_board(prediction_rows,sport))
-            from sportsbet.quant.history_shadow_audit import publish_history_shadow
-            publish_history_shadow(prediction_rows,sport,publish_snapshot)
-            from sportsbet.quant.nfl_role_shadow_audit import publish_role_history_shadow
-            publish_role_history_shadow(prediction_rows,sport,publish_snapshot)
-            if sport=='nfl':
-                from sportsbet.quant.nfl_recent_role_audit import publish_role_history_shadow as publish_recent_role
-                publish_recent_role(prediction_rows,sport,publish_snapshot)
+        with ledger.shared_records():
+            publish_snapshot('metrics:all',ledger.report(model_version=MODEL_VERSION))
+            publish_snapshot('metrics:recommendations',ledger.report(True,model_version=MODEL_VERSION))
+            prediction_rows=ledger.predictions()
+            for sport in sports:
+                publish_snapshot(f'metrics:all:{sport}',ledger.report(model_version=model_version_for(sport),sport=sport))
+                publish_snapshot(f'metrics:recommendations:{sport}',
+                    ledger.report(True,model_version=model_version_for(sport),sport=sport))
+                publish_snapshot(f'picks:{sport}',build_pick_board(prediction_rows,sport))
+                from sportsbet.quant.history_shadow_audit import publish_history_shadow
+                publish_history_shadow(prediction_rows,sport,publish_snapshot)
+                from sportsbet.quant.nfl_role_shadow_audit import publish_role_history_shadow
+                publish_role_history_shadow(prediction_rows,sport,publish_snapshot)
+                if sport=='nfl':
+                    from sportsbet.quant.nfl_recent_role_audit import publish_role_history_shadow as publish_recent_role
+                    publish_recent_role(prediction_rows,sport,publish_snapshot)
         if 'nfl' in reports:
             research_capture=dict(scan_id=scan_id,
                 status='degraded' if stat_only_capture_failures else (

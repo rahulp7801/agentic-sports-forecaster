@@ -5,6 +5,7 @@ import hashlib
 import json
 import pytest
 from sportsbet.ledger import Ledger
+from sportsbet.live_settlement_ledger import Ledger as LiveLedger
 from sportsbet.graph.models import EVSignal, PropResult
 from sportsbet.prop.arbitrage import make_prop_arbitrage_agent
 from sportsbet.ingestion.prop_odds import PlayerPropSnapshotCreate
@@ -189,3 +190,39 @@ def test_settlement_batches_large_cohort_atomically(tmp_path):
     ledger.settle({key:True for key in keys})
     assert len(ledger.predictions())==260
     assert all(row['outcome'] is True for row in ledger.predictions())
+
+
+@pytest.mark.parametrize('kind', [Ledger, LiveLedger])
+def test_shared_records_reads_the_table_once_with_identical_results(tmp_path, monkeypatch, kind):
+    ledger = kind(tmp_path / 'shared.sqlite')
+    now = datetime.now(timezone.utc)
+    base = dict(game_id='g', prop_type='points', direction='over', line=20.5, sportsbook='book',
+                american_odds=100, model_probability=.6, accepted=False, stake_fraction=0,
+                captured_at=now.isoformat(), game_start_time=(now+timedelta(hours=1)).isoformat())
+    ledger.record_many('first', [base | {'player': player} for player in 'CAB'])
+    expected = (ledger.report(), ledger.report(True), ledger.predictions())
+
+    original = ledger._prediction_records
+    reads = []
+    monkeypatch.setattr(ledger, '_prediction_records',
+                        lambda **kwargs: reads.append(kwargs) or original(**kwargs))
+    with ledger.shared_records():
+        assert reads == []  # Loading belongs to the first use, inside its diagnostic stage.
+        assert (ledger.report(), ledger.report(True), ledger.predictions()) == expected
+        assert len(reads) == 1
+        ledger.record('second', base | {'player': 'D'})
+        assert len(ledger.predictions()) == 3
+    assert len(ledger.predictions()) == 4
+
+
+def test_shared_records_are_dropped_after_a_failure(tmp_path):
+    ledger = Ledger(tmp_path / 'failed.sqlite')
+    with pytest.raises(RuntimeError, match='publication failed'):
+        with ledger.shared_records():
+            assert ledger.predictions() == []
+            raise RuntimeError('publication failed')
+    now = datetime.now(timezone.utc)
+    ledger.record('scan', dict(game_id='g', player='P', prop_type='points', direction='over', line=20.5,
+        sportsbook='book', american_odds=100, model_probability=.6, accepted=False, stake_fraction=0,
+        captured_at=now.isoformat(), game_start_time=(now+timedelta(hours=1)).isoformat()))
+    assert len(ledger.predictions()) == 1
