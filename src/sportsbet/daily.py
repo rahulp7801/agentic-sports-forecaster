@@ -181,7 +181,11 @@ def create_daily_graph():
         for sport in state['sports']:
             now=datetime.now(timezone.utc)
             if state['mode'] in ('daily','public_daily'):
-                result=await asyncio.to_thread(refresh_history,sport,now.date())
+                try:
+                    result=await asyncio.to_thread(refresh_history,sport,now.date())
+                except Exception as exc:
+                    emit_failure(exc,operation='daily',stage='histories')
+                    result=dict(status='failed',**error_fields(exc))
             else:
                 result=load_snapshot('refresh:'+sport) or {'status':'not_run'}
                 try:

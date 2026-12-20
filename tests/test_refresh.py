@@ -9,6 +9,40 @@ from sqlalchemy.exc import OperationalError
 from sportsbet.refresh import refresh
 
 
+@pytest.mark.parametrize('failed_marker', ['start', 'result'])
+def test_refresh_marker_failure_keeps_exact_exception_and_does_not_retry(
+        monkeypatch, capsys, failed_marker):
+    from psycopg.errors import QueryCanceled
+    from sportsbet import refresh as module
+
+    failure = OperationalError('SELECT PRIVATE_SQL', {'token': 'PRIVATE_PARAMETER'},
+                               QueryCanceled('postgres://PRIVATE_CREDENTIAL'))
+    provider = MagicMock(return_value={'provider': 'fixture'})
+    publications = []
+
+    def publish(key, payload):
+        publications.append((key, payload))
+        if payload['status'] == ('running' if failed_marker == 'start' else 'complete'):
+            raise failure
+
+    monkeypatch.setattr(module, 'refresh', provider)
+    monkeypatch.setattr(module, 'publish_snapshot', publish)
+    with pytest.raises(OperationalError) as raised:
+        module.refresh_history('nfl', date(2026, 9, 11))
+    assert raised.value is failure
+    assert provider.call_count == (0 if failed_marker == 'start' else 1)
+    assert [payload['status'] for _, payload in publications] == (
+        ['running'] if failed_marker == 'start' else ['running', 'complete'])
+    output = capsys.readouterr()
+    assert output.out == ''
+    assert json.loads(output.err) == {
+        'schema_version': 1, 'diagnostic_kind': 'operation_failure',
+        'operation': 'history_refresh', 'stage': 'refresh_' + failed_marker + '_publish',
+        'error_type': 'OperationalError', 'sqlstate': '57014',
+    }
+    assert 'PRIVATE_' not in output.err and 'Traceback' not in output.err
+
+
 def test_manual_refresh_publishes_failure_then_recovery_without_error_text(monkeypatch,capsys):
     import sys
     import pytest
