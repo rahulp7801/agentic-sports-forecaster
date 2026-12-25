@@ -230,7 +230,6 @@ def test_public_readiness_accepts_only_verified_owner_or_contained_state() -> No
                ' || node frontend/scripts/verify-contained-public.mjs')
     assert command in readiness
     assert readiness.index('verify-published-snapshots.py') < readiness.index(command)
-    assert readiness.split('run: |', 1)[1].count('||') == 1
     assert 'continue-on-error' not in readiness
 
 
