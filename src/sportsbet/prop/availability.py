@@ -366,6 +366,7 @@ def player_availability(context: dict | None, player: str, now: datetime, *, pla
                         source_url=team.get('injury_source_url',context['source_url']),
                         source_sha256=team.get('injury_source_sha256',context['source_sha256']),
                         roster_confirmed=True, team=team['abbreviation'], subject_status=status,
+                        subject_reported_at=subject[0].get('reported_at') if subject else None,
                         roster_source_url=team['roster_source_url'],roster_source_sha256=team['roster_source_sha256'],
                         teammates=teammates, probability_adjusted=False)
         evidence.update(team.get('portraits',{}).get(roster_name,{}))

@@ -2,6 +2,16 @@ import type {AvailabilityEvidence,EVSignal,PlayerProfile} from './types';
 
 type InjuryReport=AvailabilityEvidence['teammates'][number];
 
+/** Individual report dates remain separate from response capture freshness. */
+function reportDateLabel(value:unknown,capturedAt:unknown):string {
+  const captured=typeof capturedAt==='string' ? Date.parse(capturedAt) : NaN;
+  const reported=typeof value==='string' ? Date.parse(value) : NaN;
+  if(typeof value!=='string' || value.length>64 || /[\u0000-\u001f]/.test(value)
+    || !/([zZ]|[+-]\d\d:\d\d)$/.test(value) || !Number.isFinite(reported)
+    || !Number.isFinite(captured) || reported>captured) return 'report date unavailable';
+  return 'reported '+new Date(reported).toISOString().slice(0,16).replace('T',' ')+' UTC';
+}
+
 /** Surface the existing acute-teammate gate first without mutating source order. */
 export function orderedInjuryReports(reports:readonly InjuryReport[]):InjuryReport[] {
   const priority=(row:InjuryReport)=>{
@@ -43,18 +53,16 @@ export function pickContext(signal:EVSignal) {
     reports:'Relevant reports could not be placed before this forecast',
     detail:'Open the evidence panel for the recorded source status.',
   };
-  const flagged=orderedInjuryReports(availability.teammates).filter(row=>row.status.trim().toLowerCase()!=='active');
-  const shown=flagged.slice(0,2).map(row=>`${row.player} (${row.relationship ? `${row.relationship}, ` : ''}${row.status})`);
-  const extra=flagged.length>shown.length ? ` and ${flagged.length-shown.length} more` : '';
+  const ordered=orderedInjuryReports(availability.teammates);
+  const shown=ordered.slice(0,2).map(row=>`${row.player} (${row.relationship ? `${row.relationship}, ` : ''}${row.status}; ${reportDateLabel(row.reported_at,availability.captured_at)})`);
+  const extra=ordered.length>shown.length ? ` and ${ordered.length-shown.length} more` : '';
   const opponentCoverage=availability.opponent_injury_coverage==='observed' ? ''
     : availability.opponent_injury_coverage==='unavailable'
       ? ' Opponent injury-report coverage was unavailable at this forecast.'
       : ' Opponent injury-report coverage was not retained for this forecast.';
-  const reports=(flagged.length
+  const reports=(ordered.length
     ? 'Reported context: '+shown.join(', ')+extra
-    : availability.teammates.length
-      ? availability.teammates.length+' relevant report'+(availability.teammates.length===1?'':'s')+' retained; none flagged inactive'
-      : availability.opponent_injury_coverage==='observed'
+    : availability.opponent_injury_coverage==='observed'
         ? 'No relevant offensive teammate or opposing defender report in the capture'
         : 'No relevant offensive teammate report in the capture.')+opponentCoverage;
   const splits=availability.context_splits?.length ?? 0;
@@ -62,13 +70,13 @@ export function pickContext(signal:EVSignal) {
   const parts=[`${splits} historical participation comparison${splits===1?'':'s'}`];
   if(tracking) parts.push(`${tracking} prior tracking week${tracking===1?'':'s'}`);
   return {
-    player:`${availability.subject_status} · ${availability.team} roster confirmed`,
+    player:`${availability.subject_status} · ${availability.team} roster confirmed · ${reportDateLabel(availability.subject_reported_at,availability.captured_at)}`,
     reports,
-    detail:`${parts.join(' · ')}. Injury and tracking context do not add a probability boost.`,
+    detail:`${parts.join(' · ')}. Review report dates separately from source capture time. Injury and tracking context do not add a probability boost.`,
   };
 }
 
-/** A captured injury report cannot be presented as current after its one-hour window. */
+/** Source response freshness is separate from the individual report dates. */
 export function pickContextCapture(signal:EVSignal,now:number) {
   const raw=signal.availability?.captured_at;
   const captured=Date.parse(raw ?? '');
