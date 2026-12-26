@@ -32,6 +32,7 @@ export interface AvailabilityEvidence {
   status: 'observed' | 'unavailable';
   roster_confirmed: boolean;
   subject_status: string;
+  subject_reported_at?: string | null;
   probability_adjusted: false;
   captured_at?: string;
   source_url?: string;

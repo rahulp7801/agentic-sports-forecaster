@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from sportsbet.prop.availability import (blocks_unadjusted_teammate_context,
-                                         fetch_event_availability, player_availability)
+                                         fetch_event_availability, injury_report, player_availability)
 
 
 def context():
@@ -46,6 +46,42 @@ def test_only_confirmed_acute_teammate_absences_block_the_baseline():
     assert not blocks_unadjusted_teammate_context({'status':'Questionable','relationship':'teammate'})
     assert not blocks_unadjusted_teammate_context({'status':'Injured Reserve','relationship':'teammate'})
     assert not blocks_unadjusted_teammate_context({'status':'Out','relationship':'opponent'})
+
+
+@pytest.mark.parametrize('status,expected_reason', [('Active',None),('Out','player_availability_risk')])
+def test_old_subject_report_date_remains_distinct_from_fresh_capture(status,expected_reason):
+    now=datetime(2026,6,14,15,tzinfo=timezone.utc)
+    data=context();data['captured_at']=now.isoformat()
+    report=injury_report('Player','WR',dict(status=status,date='2020-02-03T04:05Z'),now)
+    data['teams'][0]['reports']=[report]
+    evidence,reason=player_availability(data,'Player',now)
+    assert evidence['subject_reported_at']==report['reported_at']=='2020-02-03T04:05:00+00:00'
+    assert evidence['captured_at']==now.isoformat()!=evidence['subject_reported_at']
+    assert evidence['status']=='observed' and evidence['roster_confirmed'] is True
+    assert evidence['subject_status']==status and reason==expected_reason
+    assert evidence['probability_adjusted'] is False and evidence['teammates']==[]
+    data['teams'][0]['reports']=[report|dict(reported_at=now.isoformat())]
+    recent,recent_reason=player_availability(data,'Player',now)
+    assert recent_reason==reason
+    assert {key:value for key,value in recent.items() if key!='subject_reported_at'}=={
+        key:value for key,value in evidence.items() if key!='subject_reported_at'}
+
+
+@pytest.mark.parametrize('report,expected_status,expected_reason', [
+    (None,'Not listed on injury report',None),
+    (dict(player='Player',status='Active',position='WR'),'Active',None),
+    (dict(player='Player',status='Out',position='WR'),'Out','player_availability_risk'),
+])
+def test_missing_or_legacy_subject_report_date_is_unknown(report,expected_status,expected_reason):
+    now=datetime(2026,6,14,15,tzinfo=timezone.utc)
+    data=context();data['captured_at']=now.isoformat()
+    data['teams'][0]['reports']=[] if report is None else [report]
+    evidence,reason=player_availability(data,'Player',now)
+    assert evidence['subject_reported_at'] is None
+    assert evidence['captured_at']==now.isoformat()
+    assert evidence['status']=='observed' and evidence['roster_confirmed'] is True
+    assert evidence['subject_status']==expected_status and reason==expected_reason
+    assert evidence['probability_adjusted'] is False and evidence['teammates']==[]
 
 
 @pytest.mark.parametrize('sport,missing_team',[('nfl',False),('nba',False),('nba',True),('cfb',False),('cfb',True)])

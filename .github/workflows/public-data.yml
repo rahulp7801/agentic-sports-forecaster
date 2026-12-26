@@ -134,13 +134,20 @@ jobs:
           PUBLIC_READINESS_503_ATTEMPTS: '3'
           PUBLIC_READINESS_503_DELAY_MS: '5000'
         run: |
+          # DB receipt errors must not suppress independent HTTP access evidence.
+          snapshot_status=0
           if [ "$SPORT" != cfb ]; then
-            uv run --locked python .github/scripts/verify-published-snapshots.py
+            uv run --locked python .github/scripts/verify-published-snapshots.py || snapshot_status=$?
           fi
           # Accept either verified production state: owner sign-in deployed, or the
           # contained preview where every live route is still denied (403, no-store)
           # and the current public surface is served. An exposed route fails both.
-          PUBLIC_DATA_REPORT_PATH= node frontend/scripts/verify-production.mjs || node frontend/scripts/verify-contained-public.mjs
+          access_status=0
+          PUBLIC_DATA_REPORT_PATH= node frontend/scripts/verify-production.mjs || node frontend/scripts/verify-contained-public.mjs || access_status=$?
+          # Both proofs remain required; preserving evidence never passes an error.
+          if [ "$snapshot_status" -ne 0 ] || [ "$access_status" -ne 0 ]; then
+            exit 1
+          fi
       - name: Stage public evidence without configured provider credentials
         if: always()
         id: evidence

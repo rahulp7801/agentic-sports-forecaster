@@ -16,7 +16,7 @@ test('acute teammate blockers remain visible before chronic and opponent reports
   ].map(row=>({...row,position:'WR',reported_at:base.snapped_at}));
   const original=structuredClone(reports);
   const signal={...capturedBase,availability:{...base.availability,teammates:reports}};
-  assert.match(pickContext(signal).reports,/Quarterback \(teammate, Out\), Running back \(teammate, Inactive\) and 3 more/);
+  assert.match(pickContext(signal).reports,/Quarterback \(teammate, Out; reported [^)]+\), Running back \(teammate, Inactive; reported [^)]+\) and 3 more/);
   assert.deepEqual(orderedInjuryReports(reports).map(row=>row.player),
     ['Quarterback','Running back','Season injury','Defender','Receiver']);
   assert.deepEqual(reports,original);
@@ -29,7 +29,7 @@ test('an opponent absence is labeled without becoming a teammate blocker',()=>{
   const signal={...capturedBase,availability:{...base.availability,teammates:[
     {player:'Defender',status:'Out',relationship:'opponent',position:'CB',reported_at:base.snapped_at},
   ]}};
-  assert.match(pickContext(signal).reports,/Defender \(opponent, Out\)/);
+  assert.match(pickContext(signal).reports,/Defender \(opponent, Out; reported /);
   assert.equal(signalMetrics(signal,Date.parse(base.snapped_at),true).gate_reason,null);
 });
 
@@ -58,7 +58,7 @@ test('reported absences and available historical comparisons are descriptive',()
     {player:'Defender',status:'Questionable',position:'CB',reported_at:base.snapped_at},
   ],context_splits:[{player:'Receiver'}]},next_gen_stats:{sample_weeks:3}};
   const context=pickContext(signal);
-  assert.match(context.reports,/Receiver \(Out\), Defender \(Questionable\)/);
+  assert.match(context.reports,/Receiver \(Out; reported [^)]+\), Defender \(Questionable; reported /);
   assert.match(context.detail,/1 historical participation comparison/);
   assert.match(context.detail,/3 prior tracking weeks/);
 });
@@ -103,4 +103,27 @@ test('injury context becomes stale one hour after its captured source',()=>{
   assert.equal(pickContextCapture(signal,Date.parse('2026-10-01T02:00:01Z')).stale,true);
   assert.equal(pickContextCapture({...signal,availability:undefined},Date.parse('2026-10-01T01:01:00Z')).capturedAt,null);
   assert.equal(pickContextCapture({...signal,availability:{...signal.availability,captured_at:'2026-10-01T01:02:01Z'}},Date.parse('2026-10-01T01:01:00Z')).stale,true);
+});
+
+test('old subject and active teammate report dates stay distinct from a fresh capture',()=>{
+  const reported='2024-01-02T03:04:00Z';
+  const signal={...capturedBase,availability:{...base.availability,subject_status:'Active',
+    subject_reported_at:reported,teammates:[{player:'Recorded teammate',status:'Active',
+      position:'WR',relationship:'teammate',reported_at:reported}]}};
+  const original=structuredClone(signal),context=pickContext(signal);
+  assert.match(context.player,/reported 2024-01-02 03:04 UTC/);
+  assert.match(context.reports,/Recorded teammate \(teammate, Active; reported 2024-01-02 03:04 UTC\)/);
+  assert.equal(pickContextCapture(signal,Date.parse(base.snapped_at)).capturedAt,base.availability.captured_at);
+  assert.equal(pickContextCapture(signal,Date.parse(base.snapped_at)).stale,false);
+  assert.equal(signalMetrics(signal,Date.parse(base.snapped_at),true).gate_reason,
+    signalMetrics(capturedBase,Date.parse(base.snapped_at),true).gate_reason);
+  assert.deepEqual(signal,original);
+});
+
+test('missing or incoherent subject report dates cannot borrow the source capture date',()=>{
+  for(const reported of [undefined,null,'invalid','2024-01-02','2099-01-01T00:00:00Z']) {
+    const signal={...capturedBase,availability:{...base.availability,subject_reported_at:reported}};
+    assert.match(pickContext(signal).player,/report date unavailable/);
+    assert.equal(pickContextCapture(signal,Date.parse(base.snapped_at)).capturedAt,base.availability.captured_at);
+  }
 });

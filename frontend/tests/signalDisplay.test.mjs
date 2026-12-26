@@ -71,6 +71,36 @@ test('real producer outputs across sports, gates and null evidence round-trip ex
   assert.deepEqual(readSignalDisplay(legacy),legacy);
 });
 
+test('subject report dates survive producer and display boundaries independently of capture time',()=>{
+  const reported='2024-01-02T03:04:00Z';
+  for(const sport of ['nfl','nba','cfb']) {
+    const raw=rawSignal(sport),baseline=approved(raw);
+    const record=approved({...raw,availability:{...raw.availability,subject_reported_at:reported}});
+    assert.equal(record.availability.subject_reported_at,reported);
+    assert.equal(record.availability.captured_at,baseline.availability.captured_at);
+    assert.equal(record.true_prob,baseline.true_prob);
+    assert.equal(record.gate_reason,baseline.gate_reason);
+    assert.deepEqual(readSignalDisplay(record),record);
+    const legacy=approved(raw);
+    assert.equal(Object.hasOwn(legacy.availability,'subject_reported_at'),false);
+    assert.deepEqual(readSignalDisplay(legacy),legacy);
+    const absent=approved({...raw,availability:{...raw.availability,subject_reported_at:null}});
+    assert.equal(absent.availability.subject_reported_at,null);
+    assert.deepEqual(readSignalDisplay(absent),absent);
+  }
+});
+
+test('invalid optional report dates become unavailable metadata without changing decisions',()=>{
+  const raw=rawSignal(),baseline=approved(raw);
+  for(const reported of ['invalid','2024-01-02','2099-01-01T00:00:00Z',42]) {
+    const record=approved({...raw,availability:{...raw.availability,subject_reported_at:reported}});
+    assert.equal(record.availability.subject_reported_at,null);
+    assert.equal(record.gate_reason,baseline.gate_reason);
+    assert.equal(record.true_prob,baseline.true_prob);
+    assert.equal(readSignalDisplay({...record,availability:{...record.availability,subject_reported_at:reported}}).availability.subject_reported_at,null);
+  }
+});
+
 test('actual complete forecast pages for every view and sport keep serialized output parity',()=>{
   for(const sport of ['nfl','nba','cfb']) for(const view of ['library','qualified','candidates']) {
     const raw=rawSignal(sport);

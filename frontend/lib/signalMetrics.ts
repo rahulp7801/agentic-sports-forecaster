@@ -240,6 +240,8 @@ function publicAvailability(value:unknown,sport:Sport,historyPlayerId?:unknown,f
     }
   }
   return {status:'observed',roster_confirmed:true,subject_status:a.subject_status,
+    ...(a.subject_reported_at!==undefined ? {subject_reported_at:timestamp(a.subject_reported_at)
+      && Date.parse(a.subject_reported_at)<=Date.parse(a.captured_at) ? a.subject_reported_at : null} : {}),
     captured_at:a.captured_at,source_url:a.source_url as string,source_sha256:a.source_sha256,team:a.team,
     ...(hasOpponentCoverage ? {opponent_team:a.opponent_team as string,
       opponent_injury_coverage:a.opponent_injury_coverage as 'observed'|'unavailable'} : {}),

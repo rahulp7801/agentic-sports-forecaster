@@ -117,6 +117,17 @@ function availability(value:unknown):AvailabilityEvidence {
   for(const key of ['source_url','roster_source_url','identity_source_url','player_image_url']) optional(source,result,key,https);
   for(const key of ['source_sha256','roster_source_sha256','identity_source_sha256']) optional(source,result,key,digest);
   optional(source,result,'captured_at',timestamp);optional(source,result,'team',value=>text(value,5));
+  if(source.subject_reported_at!==undefined) {
+    // Optional report-date metadata cannot alter a supplied eligibility decision.
+    // Preserve valid original literals; missing/incoherent dates stay unknown.
+    let reported:string|null=null;
+    try {
+      const candidate=timestamp(source.subject_reported_at);
+      if(typeof source.captured_at==='string'
+        && Date.parse(candidate)<=Date.parse(source.captured_at)) reported=candidate;
+    } catch { /* No report date is inferred from the source capture. */ }
+    result.subject_reported_at=reported;
+  }
   optional(source,result,'opponent_team',value=>text(value,5));optional(source,result,'player_id',value=>text(value,20));
   optional(source,result,'roster_player_name',value=>text(value,100));
   optional(source,result,'opponent_injury_coverage',value=>enumeration(value,['observed','unavailable']));
